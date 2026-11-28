@@ -516,16 +516,16 @@ export const ActionStateId = {
   Barrel: 0x03d,
   CeilingBonk: 0x042,
   DownBoundD: 0x043,
-  DownWaitD: 0x044,
-  DownStandD: 0x045,
-  DownForwardD: 0x047,
-  DownBackD: 0x048,
+  DownBoundU: 0x044,
+  DownWaitD: 0x045,
+  DownWaitU: 0x046,
+  DownStandD: 0x047,
+  DownStandU: 0x048,
   TechF: 0x049,
   TechB: 0x04a,
-  DownBoundU: 0x04a,
-  DownForwardU: 0x04b,
-  DownWaitU: 0x04c,
-  DownStandU: 0x04d,
+  DownForwardD: 0x04b,
+  DownForwardU: 0x04c,
+  DownBackD: 0x04d,
   DownBackU: 0x04e,
   DownAttackD: 0x04f,
   DownAttackU: 0x050,
@@ -568,6 +568,7 @@ export const ActionStateId = {
   ThrowB: 0x0aa,
   CapturePulled: 0x0ab,
   CaptureWait: 0x0ac,
+  CaptureEgg: 0x0b2,
   Taunt: 0x0bd,
   Jab1: 0x0be,
   Jab2: 0x0bf,
@@ -591,6 +592,11 @@ export const ActionStateId = {
   Bair: 0x0d3,
   Uair: 0x0d4,
   Dair: 0x0d5,
+  LandingAirN: 0x0d6,
+  LandingAirF: 0x0d7,
+  LandingAirB: 0x0d8,
+  LandingAirHi: 0x0d9,
+  LandingAirLw: 0x0da,
   LandingAirX: 0x0db,
 } as const;
 
@@ -659,15 +665,16 @@ export const ACTION_STATE_NAMES: Readonly<Record<number, string>> = {
   0x03d: "Barrel",
   0x042: "CeilingBonk",
   0x043: "DownBoundD",
-  0x044: "DownWaitD (Missed Tech)",
-  0x045: "DownStandD",
-  0x047: "DownForwardD",
-  0x048: "DownBackD",
+  0x044: "DownBoundU",
+  0x045: "DownWaitD (Missed Tech)",
+  0x046: "DownWaitU (Missed Tech)",
+  0x047: "DownStandD",
+  0x048: "DownStandU",
   0x049: "TechF",
   0x04a: "TechB",
-  0x04b: "DownForwardU",
-  0x04c: "DownWaitU (Missed Tech)",
-  0x04d: "DownStandU",
+  0x04b: "DownForwardD",
+  0x04c: "DownForwardU",
+  0x04d: "DownBackD",
   0x04e: "DownBackU",
   0x04f: "DownAttackD",
   0x050: "DownAttackU",
@@ -710,6 +717,7 @@ export const ACTION_STATE_NAMES: Readonly<Record<number, string>> = {
   0x0aa: "ThrowB",
   0x0ab: "CapturePulled",
   0x0ac: "CaptureWait",
+  0x0b2: "CaptureEgg",
   0x0bd: "Taunt",
   0x0be: "Jab1",
   0x0bf: "Jab2",
@@ -723,6 +731,11 @@ export const ACTION_STATE_NAMES: Readonly<Record<number, string>> = {
   0x0d3: "Bair",
   0x0d4: "Uair",
   0x0d5: "Dair",
+  0x0d6: "LandingAirN",
+  0x0d7: "LandingAirF",
+  0x0d8: "LandingAirB",
+  0x0d9: "LandingAirHi",
+  0x0da: "LandingAirLw",
   0x0db: "LandingAirX",
 };
 
@@ -789,15 +802,16 @@ export const ACTION_STATE_NAMES_JA: Readonly<Record<number, string>> = {
   0x03d: "タル大砲",
   0x042: "天井激突",
   0x043: "ダウンバウンド (うつ伏せ)",
-  0x044: "倒れ待機 (うつ伏せ / 受け身失敗)",
-  0x045: "起き上がり (うつ伏せ)",
-  0x047: "起き上がり前転 (うつ伏せ)",
-  0x048: "起き上がり後転 (うつ伏せ)",
+  0x044: "ダウンバウンド (仰向け)",
+  0x045: "倒れ待機 (うつ伏せ / 受け身失敗)",
+  0x046: "倒れ待機 (仰向け / 受け身失敗)",
+  0x047: "起き上がり (うつ伏せ)",
+  0x048: "起き上がり (仰向け)",
   0x049: "前受け身",
   0x04a: "後受け身",
-  0x04b: "起き上がり前転 (仰向け)",
-  0x04c: "倒れ待機 (仰向け / 受け身失敗)",
-  0x04d: "起き上がり (仰向け)",
+  0x04b: "起き上がり前転 (うつ伏せ)",
+  0x04c: "起き上がり前転 (仰向け)",
+  0x04d: "起き上がり後転 (うつ伏せ)",
   0x04e: "起き上がり後転 (仰向け)",
   0x04f: "起き上がり攻撃 (うつ伏せ)",
   0x050: "起き上がり攻撃 (仰向け)",
@@ -840,6 +854,7 @@ export const ACTION_STATE_NAMES_JA: Readonly<Record<number, string>> = {
   0x0aa: "後投げ",
   0x0ab: "被つかみ",
   0x0ac: "つかまれ待機",
+  0x0b2: "タマゴ",
   0x0bd: "アピール",
   0x0be: "弱1",
   0x0bf: "弱2",
@@ -853,6 +868,11 @@ export const ACTION_STATE_NAMES_JA: Readonly<Record<number, string>> = {
   0x0d3: "空後",
   0x0d4: "空上",
   0x0d5: "空下",
+  0x0d6: "空N着地隙",
+  0x0d7: "空前着地隙",
+  0x0d8: "空後着地隙",
+  0x0d9: "空上着地隙",
+  0x0da: "空下着地隙",
   0x0db: "着地隙",
 };
 
@@ -1223,6 +1243,33 @@ const CHARACTER_ACTION_STATE_NAMES: Readonly<
   ness: NESS_ACTION_STATE_NAMES,
 };
 
+/**
+ * Verified character-specific (`>= 0x0DC`) state names that represent
+ * multi-jump midair jumps rather than attacks (Kirby and Jigglypuff).
+ */
+const MULTI_JUMP_CHARACTER_STATE_NAMES: ReadonlySet<string> = new Set([
+  "JumpAerialF1",
+  "JumpAerialF2",
+  "JumpAerialF3",
+  "JumpAerialF4",
+  "JumpAerialF5",
+]);
+
+/**
+ * Verified character-specific (`>= 0x0DC`) state names that are NOT attacks:
+ * stage-entry animations (`Appear*`) and Kirby/Jigglypuff midair multi-jumps.
+ */
+const NON_ATTACK_CHARACTER_STATE_NAMES: ReadonlySet<string> = new Set([
+  "AppearR",
+  "AppearL",
+  "AppearRStart",
+  "AppearLStart",
+  "AppearWait",
+  "AppearREnd",
+  "AppearLEnd",
+  ...MULTI_JUMP_CHARACTER_STATE_NAMES,
+]);
+
 export interface LookupOptions {
   readonly goodName?: string | undefined;
   readonly lang?: Language | undefined;
@@ -1233,6 +1280,15 @@ export interface LookupOptions {
    * doesn't map to one of the original 12) to get the generic
    * `Special 0x...` placeholder for that range, same as before this option
    * existed.
+   */
+  readonly characterId?: number | undefined;
+}
+
+export interface ActionStatePredicateOptions {
+  readonly goodName?: string | undefined;
+  /**
+   * Optional character ID for character-aware predicates (`>= 0x0DC` states,
+   * e.g. Kirby/Jigglypuff multi-jumps and `Appear*` entry animations).
    */
   readonly characterId?: number | undefined;
 }
@@ -1256,6 +1312,10 @@ export interface GameDefinitions {
   // characterId resolves a character-specific action state (>= 0x0DC) -
   // see LookupOptions.characterId's doc comment.
   getActionStateName(id: number, lang?: Language, characterId?: number): string;
+  getCharacterFamily(id: number): CharacterFamily | null;
+  getCharacterActionStateNames(
+    characterId: number,
+  ): Readonly<Record<number, string>> | undefined;
   isJigglypuffCharacter(id: number): boolean;
   isNessCharacter(id: number): boolean;
   isYoshiCharacter(id: number): boolean;
@@ -1268,6 +1328,28 @@ export interface GameDefinitions {
   isCaptainFalconCharacter(id: number): boolean;
   isKirbyCharacter(id: number): boolean;
   isPikachuCharacter(id: number): boolean;
+  isDeadState(id: number): boolean;
+  isRespawnState(id: number): boolean;
+  isDeadOrRespawningState(id: number): boolean;
+  isCrouchState(id: number): boolean;
+  isJumpSquatState(id: number): boolean;
+  isJumpState(id: number, characterId?: number): boolean;
+  isAttackState(id: number, characterId?: number): boolean;
+  isLandingState(id: number): boolean;
+  isHeavyLandingState(id: number): boolean;
+  isDamageState(id: number): boolean;
+  isElectricHitState(id: number): boolean;
+  isTumbleState(id: number): boolean;
+  isDownBoundState(id: number): boolean;
+  isProneState(id: number): boolean;
+  isDownState(id: number): boolean;
+  isTechRollState(id: number): boolean;
+  isTechState(id: number): boolean;
+  isGetUpAttackState(id: number): boolean;
+  isRollState(id: number): boolean;
+  isRollForwardState(id: number): boolean;
+  isLedgeGrabState(id: number): boolean;
+  isCaptureState(id: number): boolean;
   isShieldState(id: number): boolean;
   isShieldStunState(id: number): boolean;
   isShieldBreakState(id: number): boolean;
@@ -1290,7 +1372,7 @@ const FSMASH_RANGE: [number, number] = [0x0ca, 0x0ce];
  * character map to that character's family, following the same
  * already-established convention as `isMarioCharacter()` etc.
  */
-function getCharacterFamily(id: number): CharacterFamily | null {
+function getCharacterFamilyId(id: number): CharacterFamily | null {
   if (isMarioCharacterId(id)) return "mario";
   if (isLuigiCharacterId(id)) return "luigi";
   if (isFoxCharacterId(id)) return "fox";
@@ -1409,6 +1491,20 @@ function resolveLangAndGoodName(langOrOptions?: Language | LookupOptions): {
   };
 }
 
+function resolvePredicateOptions(
+  options?: ActionStatePredicateOptions | string,
+): {
+  goodName?: string | undefined;
+  characterId?: number | undefined;
+} {
+  if (!options) return {};
+  if (typeof options === "string") return { goodName: options };
+  return {
+    goodName: options.goodName,
+    characterId: options.characterId,
+  };
+}
+
 class StandardGameDefinitions implements GameDefinitions {
   readonly goodName: string;
   readonly characterNames = {
@@ -1449,6 +1545,17 @@ class StandardGameDefinitions implements GameDefinitions {
     );
   }
 
+  getCharacterFamily(id: number): CharacterFamily | null {
+    return getCharacterFamilyId(id);
+  }
+
+  getCharacterActionStateNames(
+    characterId: number,
+  ): Readonly<Record<number, string>> | undefined {
+    const family = this.getCharacterFamily(characterId);
+    return family ? CHARACTER_ACTION_STATE_NAMES[family] : undefined;
+  }
+
   getActionStateName(
     id: number,
     lang: Language = "en",
@@ -1460,11 +1567,8 @@ class StandardGameDefinitions implements GameDefinitions {
     // placeholder below, same as before this parameter existed. English
     // only - see CHARACTER_ACTION_STATE_NAMES's own doc comment for why.
     if (id >= 0x0dc && characterId !== undefined) {
-      const family = getCharacterFamily(characterId);
-      if (family) {
-        const known = CHARACTER_ACTION_STATE_NAMES[family][id];
-        if (known) return known;
-      }
+      const known = this.getCharacterActionStateNames(characterId)?.[id];
+      if (known) return known;
     }
 
     const table =
@@ -1533,6 +1637,179 @@ class StandardGameDefinitions implements GameDefinitions {
 
   isPikachuCharacter(id: number): boolean {
     return isPikachuCharacterId(id);
+  }
+
+  isDeadState(id: number): boolean {
+    return (
+      id === ActionStateId.DeadD ||
+      id === ActionStateId.DeadS ||
+      id === ActionStateId.DeadU ||
+      id === ActionStateId.ScreenKO ||
+      id === ActionStateId.ScreenKOWait
+    );
+  }
+
+  isRespawnState(id: number): boolean {
+    return (
+      id === ActionStateId.Entry ||
+      id === ActionStateId.Revive1 ||
+      id === ActionStateId.Revive2 ||
+      id === ActionStateId.ReviveWait
+    );
+  }
+
+  isDeadOrRespawningState(id: number): boolean {
+    return this.isDeadState(id) || this.isRespawnState(id);
+  }
+
+  isCrouchState(id: number): boolean {
+    return (
+      id === ActionStateId.Crouch ||
+      id === ActionStateId.CrouchIdle ||
+      id === ActionStateId.CrouchEnd
+    );
+  }
+
+  isJumpSquatState(id: number): boolean {
+    return (
+      id === ActionStateId.JumpSquat || id === ActionStateId.ShieldJumpSquat
+    );
+  }
+
+  isJumpState(id: number, characterId?: number): boolean {
+    if (
+      id === ActionStateId.JumpSquat ||
+      id === ActionStateId.ShieldJumpSquat ||
+      id === ActionStateId.JumpF ||
+      id === ActionStateId.JumpB ||
+      id === ActionStateId.JumpAerialF ||
+      id === ActionStateId.JumpAerialB
+    ) {
+      return true;
+    }
+    if (id >= 0x0dc && characterId !== undefined) {
+      const name = this.getCharacterActionStateNames(characterId)?.[id];
+      if (name !== undefined && MULTI_JUMP_CHARACTER_STATE_NAMES.has(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  isAttackState(id: number, characterId?: number): boolean {
+    if (id >= ActionStateId.Jab1 && id <= ActionStateId.Dair) return true;
+    if (this.isGrabState(id)) return true;
+    if (id >= 0x0dc) {
+      if (characterId !== undefined) {
+        const name = this.getCharacterActionStateNames(characterId)?.[id];
+        if (name !== undefined && NON_ATTACK_CHARACTER_STATE_NAMES.has(name)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  isLandingState(id: number): boolean {
+    return id === ActionStateId.LandingLight || this.isHeavyLandingState(id);
+  }
+
+  isHeavyLandingState(id: number): boolean {
+    return (
+      id === ActionStateId.LandingHeavy ||
+      id === ActionStateId.LandingSpecial ||
+      (id >= ActionStateId.LandingAirN && id <= ActionStateId.LandingAirX)
+    );
+  }
+
+  isDamageState(id: number): boolean {
+    return id >= ActionStateId.DamageHigh1 && id <= ActionStateId.Tumble;
+  }
+
+  isElectricHitState(id: number): boolean {
+    return id === ActionStateId.DamageElec1 || id === ActionStateId.DamageElec2;
+  }
+
+  isTumbleState(id: number): boolean {
+    return (
+      (id >= ActionStateId.DamageFlyHigh &&
+        id <= ActionStateId.DamageFlyRoll) ||
+      id === ActionStateId.Tumble
+    );
+  }
+
+  isDownBoundState(id: number): boolean {
+    return (
+      id === ActionStateId.DownBoundD ||
+      id === ActionStateId.DownBoundU ||
+      id === ActionStateId.ShieldBreakDownBound ||
+      id === ActionStateId.WallBounce ||
+      id === ActionStateId.CeilingBonk
+    );
+  }
+
+  isProneState(id: number): boolean {
+    return (
+      id === ActionStateId.DownBoundD ||
+      id === ActionStateId.DownBoundU ||
+      id === ActionStateId.DownWaitD ||
+      id === ActionStateId.DownWaitU
+    );
+  }
+
+  isDownState(id: number): boolean {
+    return (
+      (id >= ActionStateId.DownBoundD && id <= ActionStateId.DownStandU) ||
+      (id >= ActionStateId.DownForwardD && id <= ActionStateId.DownAttackU)
+    );
+  }
+
+  isTechRollState(id: number): boolean {
+    return id === ActionStateId.TechF || id === ActionStateId.TechB;
+  }
+
+  isTechState(id: number): boolean {
+    return (
+      id === ActionStateId.TechF ||
+      id === ActionStateId.TechB ||
+      id === ActionStateId.Tech
+    );
+  }
+
+  isGetUpAttackState(id: number): boolean {
+    return id === ActionStateId.DownAttackD || id === ActionStateId.DownAttackU;
+  }
+
+  isRollState(id: number): boolean {
+    return (
+      id === ActionStateId.RollF ||
+      id === ActionStateId.RollB ||
+      id === ActionStateId.TechF ||
+      id === ActionStateId.TechB ||
+      (id >= ActionStateId.DownForwardD && id <= ActionStateId.DownBackU) ||
+      (id >= ActionStateId.CliffEscapeQuick &&
+        id <= ActionStateId.CliffEscapeSlow2)
+    );
+  }
+
+  isRollForwardState(id: number): boolean {
+    return (
+      id === ActionStateId.RollF ||
+      id === ActionStateId.TechF ||
+      id === ActionStateId.DownForwardD ||
+      id === ActionStateId.DownForwardU ||
+      (id >= ActionStateId.CliffEscapeQuick &&
+        id <= ActionStateId.CliffEscapeSlow2)
+    );
+  }
+
+  isLedgeGrabState(id: number): boolean {
+    return id === ActionStateId.CliffCatch || id === ActionStateId.CliffWait;
+  }
+
+  isCaptureState(id: number): boolean {
+    return id >= ActionStateId.CapturePulled && id <= 0x0bc;
   }
 
   isShieldState(id: number): boolean {
@@ -1622,6 +1899,29 @@ export function getActionStateName(
   return getGameDefinitions(goodName).getActionStateName(id, lang, characterId);
 }
 
+/**
+ * Maps any character ID to one of the original 12 moveset families, or `null`
+ * if `id` is not confidently one of them (e.g. Remix-added fighters).
+ */
+export function getCharacterFamily(
+  id: number,
+  goodName?: string,
+): CharacterFamily | null {
+  return getGameDefinitions(goodName).getCharacterFamily(id);
+}
+
+/**
+ * Returns the verified character-specific (`>= 0x0DC`) action state name table
+ * for one of the original 12 movesets (including Polygon/JP/EU variants), or
+ * `undefined` if `characterId` has no verified table.
+ */
+export function getCharacterActionStateNames(
+  characterId: number,
+  goodName?: string,
+): Readonly<Record<number, string>> | undefined {
+  return getGameDefinitions(goodName).getCharacterActionStateNames(characterId);
+}
+
 export function isJigglypuffCharacter(id: number, goodName?: string): boolean {
   return getGameDefinitions(goodName).isJigglypuffCharacter(id);
 }
@@ -1671,6 +1971,152 @@ export function isKirbyCharacter(id: number, goodName?: string): boolean {
 
 export function isPikachuCharacter(id: number, goodName?: string): boolean {
   return getGameDefinitions(goodName).isPikachuCharacter(id);
+}
+
+/** True for blast-zone KO and screen-KO states (`0x000`-`0x004`). */
+export function isDeadState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isDeadState(id);
+}
+
+/** True for match-entry and revival-platform states (`0x005`, `0x007`-`0x009`). */
+export function isRespawnState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isRespawnState(id);
+}
+
+/** True if `id` is either a dead/KO state or a spawn/respawn state. */
+export function isDeadOrRespawningState(
+  id: number,
+  goodName?: string,
+): boolean {
+  return getGameDefinitions(goodName).isDeadOrRespawningState(id);
+}
+
+/** True for crouching states (`0x01C`-`0x01E`: Crouch, CrouchIdle, CrouchEnd). */
+export function isCrouchState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isCrouchState(id);
+}
+
+/** True for grounded jump-squat states (`0x014`-`0x015`). */
+export function isJumpSquatState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isJumpSquatState(id);
+}
+
+/**
+ * True for jump-squat and jump states (`0x014`-`0x019`), plus Kirby and
+ * Jigglypuff midair multi-jumps (`0x0DF`-`0x0E3`) when `characterId` is given.
+ */
+export function isJumpState(
+  id: number,
+  options?: ActionStatePredicateOptions | string,
+): boolean {
+  const { goodName, characterId } = resolvePredicateOptions(options);
+  return getGameDefinitions(goodName).isJumpState(id, characterId);
+}
+
+/**
+ * True for standard ground/aerial attacks (`0x0BE`-`0x0D5`), grabs
+ * (`0x0A6`-`0x0A8`), and character-specific states (`>= 0x0DC`), excluding
+ * verified non-attack `>= 0x0DC` states (`Appear*` entry animations and
+ * Kirby/Jigglypuff `JumpAerialF1`-`5`) when `characterId` is provided.
+ */
+export function isAttackState(
+  id: number,
+  options?: ActionStatePredicateOptions | string,
+): boolean {
+  const { goodName, characterId } = resolvePredicateOptions(options);
+  return getGameDefinitions(goodName).isAttackState(id, characterId);
+}
+
+/** True for all landing states (`0x01F`, `0x020`, `0x03B`, `0x0D6`-`0x0DB`). */
+export function isLandingState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isLandingState(id);
+}
+
+/**
+ * True for heavy/special/aerial landing-lag states (`0x020`, `0x03B`,
+ * `0x0D6`-`0x0DB`), excluding `LandingLight` (`0x01F`).
+ */
+export function isHeavyLandingState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isHeavyLandingState(id);
+}
+
+/** True for hitstun/damage/tumble states (`0x025`-`0x039`). */
+export function isDamageState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isDamageState(id);
+}
+
+/** True for electric damage states (`0x031`-`0x032`: DamageElec1/2). */
+export function isElectricHitState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isElectricHitState(id);
+}
+
+/** True for knockback-fly and tumble states (`0x033`-`0x037`, `0x039`). */
+export function isTumbleState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isTumbleState(id);
+}
+
+/**
+ * True for hard surface-bounce states (`DownBoundD`, `DownBoundU`,
+ * `ShieldBreakDownBound`, `WallBounce`, `CeilingBonk`).
+ */
+export function isDownBoundState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isDownBoundState(id);
+}
+
+/** True for knocked-down ground-bounce and prone-wait states (`0x043`-`0x046`). */
+export function isProneState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isProneState(id);
+}
+
+/**
+ * True for all knockdown, missed-tech, neutral getup, getup roll, and getup
+ * attack states (`0x043`-`0x048`, `0x04B`-`0x050`), excluding tech states
+ * (`TechF`, `TechB`, `Tech`).
+ */
+export function isDownState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isDownState(id);
+}
+
+/** True for directional tech rolls (`0x049`-`0x04A`: TechF, TechB). */
+export function isTechRollState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isTechRollState(id);
+}
+
+/** True for all ground tech states (`0x049`, `0x04A`, `0x051`: TechF, TechB, Tech). */
+export function isTechState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isTechState(id);
+}
+
+/** True for knockdown getup attack states (`0x04F`-`0x050`: DownAttackD/U). */
+export function isGetUpAttackState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isGetUpAttackState(id);
+}
+
+/**
+ * True for shield rolls (`0x09C`-`0x09D`), tech rolls (`0x049`-`0x04A`),
+ * knockdown getup rolls (`0x04B`-`0x04E`), and ledge escape rolls
+ * (`0x060`-`0x063`: `CliffEscape*`).
+ */
+export function isRollState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isRollState(id);
+}
+
+/**
+ * True for forward-moving rolls (`RollF`, `TechF`, `DownForwardD`,
+ * `DownForwardU`, and ledge rolls `CliffEscape*`).
+ */
+export function isRollForwardState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isRollForwardState(id);
+}
+
+/** True for ledge catch and hang-wait states (`0x054`-`0x055`). */
+export function isLedgeGrabState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isLedgeGrabState(id);
+}
+
+/** True for the full captured/held/egg-encased/thrown state range (`0x0AB`-`0x0BC`). */
+export function isCaptureState(id: number, goodName?: string): boolean {
+  return getGameDefinitions(goodName).isCaptureState(id);
 }
 
 export function isShieldState(id: number, goodName?: string): boolean {

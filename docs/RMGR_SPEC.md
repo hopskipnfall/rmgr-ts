@@ -712,17 +712,26 @@ order — not one state that happens to span multiple codes.
 | `0x035` | DamageFlyLow | | `0x0D3` | Bair |
 | `0x036` | DamageFlyTop | | `0x0D4` | Uair |
 | `0x037` | DamageFlyRoll | | `0x0D5` | Dair |
-| `0x038` | WallBounce | | `0x0D6-0x0DA` | Aerial landing lag (N/F/B/U/D) |
-| `0x039` | Tumble | | `0x0DB` | LandingAirX (Z-cancel) |
-| `0x03A` | FallSpecial | | | |
-| `0x03B` | LandingSpecial | | | |
-| `0x03C` | Tornado | | | |
-| `0x03D` | Barrel | | | |
+| `0x038` | WallBounce | | `0x0D6` | LandingAirN |
+| `0x039` | Tumble | | `0x0D7` | LandingAirF |
+| `0x03A` | FallSpecial | | `0x0D8` | LandingAirB |
+| `0x03B` | LandingSpecial | | `0x0D9` | LandingAirHi |
+| `0x03C` | Tornado | | `0x0DA` | LandingAirLw |
+| `0x03D` | Barrel | | `0x0DB` | LandingAirX (Z-cancel) |
 | `0x03E-0x041` | Pipe | | | |
 | `0x042` | CeilingBonk | | | |
-| `0x043-0x048` | Knocked down/getup | | | |
-| `0x049-0x04A` | TechF/TechB | | | |
-| `0x04B-0x04E` | Getup roll fwd/back | | | |
+| `0x043` | DownBoundD | | | |
+| `0x044` | DownBoundU | | | |
+| `0x045` | DownWaitD | | | |
+| `0x046` | DownWaitU | | | |
+| `0x047` | DownStandD | | | |
+| `0x048` | DownStandU | | | |
+| `0x049` | TechF | | | |
+| `0x04A` | TechB | | | |
+| `0x04B` | DownForwardD | | | |
+| `0x04C` | DownForwardU | | | |
+| `0x04D` | DownBackD | | | |
+| `0x04E` | DownBackU | | | |
 | `0x04F` | DownAttackD | | | |
 | `0x050` | DownAttackU | | | |
 | `0x051` | Tech | | | |
@@ -734,8 +743,10 @@ Derived predicates a consumer may find useful: dead/being-KO'd =
 `0x007`-`0x009`; in hitstun = `actionStateId` in `0x025`-`0x039` (or check
 `hitstunCounter` directly, §5.2); shielding = `actionStateId` in
 `0x098`-`0x09B`; grabbed = `actionStateId` in `0x0AB`-`0x0BC`; attacking =
-`actionStateId >= 0x0BE`. Airborne state should come from `groundedState`
-(§5.2), not be inferred from `actionStateId` alone.
+`actionStateId` in `0x0BE`-`0x0D5`, grabs in `0x0A6`-`0x0A8`, or
+character-specific states `>= 0x0DC` (excluding entry and multi-jump
+animations). Airborne state should come from `groundedState` (§5.2), not be
+inferred from `actionStateId` alone.
 
 ### 8.4 Controller button bits (`InputFrame.buttons`)
 
