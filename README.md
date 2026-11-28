@@ -15,19 +15,15 @@ game state for _Super Smash Bros. (N64) — Smash Remix_.
 
 > **Format version 5 — a total break from anything this package read/wrote
 > before.** There is no migration path and none is planned; `parseReplay`
-> only reads version 5 files. See `docs/RMGR_SPEC.md` for the full story.
+> currently reads/writes version 5 files.
 
-The full on-disk format is documented in
-[`docs/RMGR_SPEC.md`](docs/RMGR_SPEC.md). This package is a faithful
-implementation of that spec, not a reinterpretation of it — if the two ever
-disagree, that's a bug.
-
-> `docs/RMGR_SPEC.md` is currently a copy of the same file in the main
-> [`RMG-K`](https://github.com/hopskipnfall/RMG-K) repository
-> (`docs/RMGR_SPEC.md` there, where the C++ recorder that writes this format
-> lives). The intent is for this repository to become the spec's canonical
-> home and for `RMG-K`'s copy to eventually be removed in favor of this one —
-> until then, keep the two in sync by hand if either changes.
+The canonical on-disk format specification (`docs/RMGR_SPEC.md`) lives in the
+[`RMG-K`](https://github.com/Jay-Day/RMG-K) repository (see
+[Jay-Day/RMG-K#265](https://github.com/Jay-Day/RMG-K/pull/265)), where the C++
+recorder that writes `.rmgr` files is maintained. Note that RMG-K's canonical
+spec documents format version 6, whereas this package has not yet been updated
+from version 5. Section references to `docs/RMGR_SPEC.md` throughout this
+repository refer to that specification.
 
 > Not yet published to npm. It has no dependency on the C++ build, and lives
 > in its own repository, separate from `RMG-K`.
