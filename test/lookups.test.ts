@@ -1,25 +1,51 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACTION_STATE_NAMES,
+  ACTION_STATE_NAMES_JA,
   ActionStateId,
   CharacterId,
   getActionStateName,
+  getCharacterActionStateNames,
+  getCharacterFamily,
   getCharacterGroup,
   getCharacterName,
   getGameDefinitions,
   getRemixSettingValueName,
   getStageName,
   GoodName,
+  isAttackState,
+  isCaptureState,
+  isCrouchState,
+  isDamageState,
+  isDeadOrRespawningState,
+  isDeadState,
+  isDownBoundState,
+  isDownState,
+  isElectricHitState,
   isFoxCharacter,
+  isGetUpAttackState,
   isGrabState,
+  isHeavyLandingState,
   isJigglypuffCharacter,
   isJPOriginal12,
+  isJumpSquatState,
+  isJumpState,
+  isLandingState,
+  isLedgeGrabState,
   isLedgeState,
   isMarioCharacter,
   isNAOriginal12,
   isNessCharacter,
+  isProneState,
+  isRespawnState,
+  isRollForwardState,
+  isRollState,
   isShieldBreakState,
   isShieldState,
   isShieldStunState,
+  isTechRollState,
+  isTechState,
+  isTumbleState,
   isYoshiCharacter,
   JP_ORIGINAL_12_IDS,
   NA_ORIGINAL_12_IDS,
@@ -195,6 +221,402 @@ describe("Action state lookups", () => {
     expect(isLedgeState(ActionStateId.CliffEscapeSlow2)).toBe(true);
     expect(isLedgeState(ActionStateId.Fall)).toBe(false);
   });
+
+  it("assigns unique numeric IDs to every ActionStateId constant", () => {
+    const values = Object.values(ActionStateId);
+    expect(new Set(values).size).toBe(values.length);
+  });
+
+  it("maps knockdown and tech action states (0x043-0x051) accurately in EN and JA", () => {
+    const expected: readonly [number, number, string, string][] = [
+      [
+        ActionStateId.DownBoundD,
+        0x043,
+        "DownBoundD",
+        "ダウンバウンド (うつ伏せ)",
+      ],
+      [
+        ActionStateId.DownBoundU,
+        0x044,
+        "DownBoundU",
+        "ダウンバウンド (仰向け)",
+      ],
+      [
+        ActionStateId.DownWaitD,
+        0x045,
+        "DownWaitD (Missed Tech)",
+        "倒れ待機 (うつ伏せ / 受け身失敗)",
+      ],
+      [
+        ActionStateId.DownWaitU,
+        0x046,
+        "DownWaitU (Missed Tech)",
+        "倒れ待機 (仰向け / 受け身失敗)",
+      ],
+      [ActionStateId.DownStandD, 0x047, "DownStandD", "起き上がり (うつ伏せ)"],
+      [ActionStateId.DownStandU, 0x048, "DownStandU", "起き上がり (仰向け)"],
+      [ActionStateId.TechF, 0x049, "TechF", "前受け身"],
+      [ActionStateId.TechB, 0x04a, "TechB", "後受け身"],
+      [
+        ActionStateId.DownForwardD,
+        0x04b,
+        "DownForwardD",
+        "起き上がり前転 (うつ伏せ)",
+      ],
+      [
+        ActionStateId.DownForwardU,
+        0x04c,
+        "DownForwardU",
+        "起き上がり前転 (仰向け)",
+      ],
+      [
+        ActionStateId.DownBackD,
+        0x04d,
+        "DownBackD",
+        "起き上がり後転 (うつ伏せ)",
+      ],
+      [ActionStateId.DownBackU, 0x04e, "DownBackU", "起き上がり後転 (仰向け)"],
+      [
+        ActionStateId.DownAttackD,
+        0x04f,
+        "DownAttackD",
+        "起き上がり攻撃 (うつ伏せ)",
+      ],
+      [
+        ActionStateId.DownAttackU,
+        0x050,
+        "DownAttackU",
+        "起き上がり攻撃 (仰向け)",
+      ],
+      [ActionStateId.Tech, 0x051, "Tech", "受け身"],
+    ];
+
+    for (const [constantVal, hex, en, ja] of expected) {
+      expect(constantVal).toBe(hex);
+      expect(ACTION_STATE_NAMES[hex]).toBe(en);
+      expect(ACTION_STATE_NAMES_JA[hex]).toBe(ja);
+      expect(getActionStateName(hex, "en")).toBe(en);
+      expect(getActionStateName(hex, "ja")).toBe(ja);
+    }
+  });
+
+  it("maps aerial landing lag states (0x0d6-0x0db) and CaptureEgg (0x0b2) in EN and JA", () => {
+    const expected: readonly [number, number, string, string][] = [
+      [ActionStateId.CaptureEgg, 0x0b2, "CaptureEgg", "タマゴ"],
+      [ActionStateId.LandingAirN, 0x0d6, "LandingAirN", "空N着地隙"],
+      [ActionStateId.LandingAirF, 0x0d7, "LandingAirF", "空前着地隙"],
+      [ActionStateId.LandingAirB, 0x0d8, "LandingAirB", "空後着地隙"],
+      [ActionStateId.LandingAirHi, 0x0d9, "LandingAirHi", "空上着地隙"],
+      [ActionStateId.LandingAirLw, 0x0da, "LandingAirLw", "空下着地隙"],
+      [ActionStateId.LandingAirX, 0x0db, "LandingAirX", "着地隙"],
+    ];
+
+    for (const [constantVal, hex, en, ja] of expected) {
+      expect(constantVal).toBe(hex);
+      expect(ACTION_STATE_NAMES[hex]).toBe(en);
+      expect(ACTION_STATE_NAMES_JA[hex]).toBe(ja);
+      expect(getActionStateName(hex, "en")).toBe(en);
+      expect(getActionStateName(hex, "ja")).toBe(ja);
+    }
+
+    // FTilt and FSmash range fallbacks remain intact
+    for (let id = ActionStateId.FTilt1; id <= ActionStateId.FTilt5; id++) {
+      expect(getActionStateName(id, "en")).toBe("FTilt");
+      expect(getActionStateName(id, "ja")).toBe("横強");
+    }
+    for (let id = ActionStateId.FSmash1; id <= ActionStateId.FSmash5; id++) {
+      expect(getActionStateName(id, "en")).toBe("FSmash");
+      expect(getActionStateName(id, "ja")).toBe("横スマ");
+    }
+  });
+
+  it("classifies dead, respawn, crouch, and jump states", () => {
+    for (let id = 0x000; id <= 0x004; id++) {
+      expect(isDeadState(id)).toBe(true);
+      expect(isRespawnState(id)).toBe(false);
+      expect(isDeadOrRespawningState(id)).toBe(true);
+    }
+    expect(isDeadState(-1)).toBe(false);
+    expect(isDeadState(0x005)).toBe(false);
+
+    for (const id of [0x005, 0x007, 0x008, 0x009]) {
+      expect(isRespawnState(id)).toBe(true);
+      expect(isDeadState(id)).toBe(false);
+      expect(isDeadOrRespawningState(id)).toBe(true);
+    }
+    expect(isRespawnState(0x006)).toBe(false);
+    expect(isDeadOrRespawningState(0x006)).toBe(false);
+    expect(isDeadOrRespawningState(ActionStateId.Idle)).toBe(false);
+
+    for (const id of [0x01c, 0x01d, 0x01e]) {
+      expect(isCrouchState(id)).toBe(true);
+    }
+    expect(isCrouchState(0x01b)).toBe(false);
+    expect(isCrouchState(0x01f)).toBe(false);
+    expect(isCrouchState(0x018)).toBe(false);
+
+    expect(isJumpSquatState(ActionStateId.JumpSquat)).toBe(true);
+    expect(isJumpSquatState(ActionStateId.ShieldJumpSquat)).toBe(true);
+    expect(isJumpSquatState(ActionStateId.TurnRun)).toBe(false);
+    expect(isJumpSquatState(ActionStateId.JumpF)).toBe(false);
+
+    for (let id = 0x014; id <= 0x019; id++) {
+      expect(isJumpState(id)).toBe(true);
+    }
+    expect(isJumpState(0x013)).toBe(false);
+    expect(isJumpState(0x01a)).toBe(false);
+
+    // Kirby and Jigglypuff multi-jumps (0x0df-0x0e3)
+    for (let id = 0x0df; id <= 0x0e3; id++) {
+      expect(isJumpState(id)).toBe(false);
+      expect(isJumpState(id, GoodName.SmashRemix2_0_1)).toBe(false);
+      expect(isJumpState(id, { characterId: CharacterId.Kirby })).toBe(true);
+      expect(isJumpState(id, { characterId: CharacterId.KirbyJP })).toBe(true);
+      expect(isJumpState(id, { characterId: CharacterId.PolygonKirby })).toBe(
+        true,
+      );
+      expect(isJumpState(id, { characterId: CharacterId.Jigglypuff })).toBe(
+        true,
+      );
+      expect(isJumpState(id, { characterId: CharacterId.JigglypuffEU })).toBe(
+        true,
+      );
+      expect(isJumpState(id, { characterId: CharacterId.Mario })).toBe(false);
+      expect(isJumpState(id, { characterId: CharacterId.Bowser })).toBe(false);
+    }
+    expect(isJumpState(0x0de, { characterId: CharacterId.Kirby })).toBe(false);
+    expect(isJumpState(0x0e4, { characterId: CharacterId.Kirby })).toBe(false);
+    expect(isJumpState(0x0e4, { characterId: CharacterId.Jigglypuff })).toBe(
+      false,
+    );
+  });
+
+  it("classifies attack states including character-specific non-attack exclusions", () => {
+    // Standard ground/aerial attacks (0x0be-0x0d5)
+    for (let id = ActionStateId.Jab1; id <= ActionStateId.Dair; id++) {
+      expect(isAttackState(id)).toBe(true);
+    }
+    expect(isAttackState(ActionStateId.Taunt)).toBe(false);
+
+    // Aerial landing lag (0x0d6-0x0db) is not an attack
+    for (
+      let id = ActionStateId.LandingAirN;
+      id <= ActionStateId.LandingAirX;
+      id++
+    ) {
+      expect(isAttackState(id)).toBe(false);
+    }
+
+    // Grabs are attacks, throws are not
+    expect(isAttackState(ActionStateId.Grab)).toBe(true);
+    expect(isAttackState(ActionStateId.GrabPull)).toBe(true);
+    expect(isAttackState(ActionStateId.GrabWait)).toBe(true);
+    expect(isAttackState(ActionStateId.ThrowF)).toBe(false);
+    expect(isAttackState(ActionStateId.ThrowB)).toBe(false);
+
+    // Character-specific >= 0x0dc defaults to true when characterId omitted or unknown
+    expect(isAttackState(0x0dc)).toBe(true);
+    expect(isAttackState(0x0df, GoodName.SmashRemix2_0_1)).toBe(true);
+    expect(isAttackState(0x0dc, { characterId: CharacterId.Bowser })).toBe(
+      true,
+    );
+
+    // Verified attacks/specials >= 0x0dc stay true
+    expect(isAttackState(0x0dc, { characterId: CharacterId.Mario })).toBe(true); // Attack13
+    expect(isAttackState(0x0df, { characterId: CharacterId.Mario })).toBe(true); // SpecialN
+    expect(isAttackState(0x0dc, { characterId: CharacterId.Fox })).toBe(true); // Attack100Start
+    expect(isAttackState(0x0e6, { characterId: CharacterId.Jigglypuff })).toBe(
+      true,
+    ); // SpecialN
+    expect(isAttackState(0x100, { characterId: CharacterId.Kirby })).toBe(true); // SpecialHi
+
+    // Kirby and Jigglypuff JumpAerialF1..5 are NOT attacks
+    for (let id = 0x0df; id <= 0x0e3; id++) {
+      expect(isAttackState(id, { characterId: CharacterId.Kirby })).toBe(false);
+      expect(isAttackState(id, { characterId: CharacterId.PolygonKirby })).toBe(
+        false,
+      );
+      expect(isAttackState(id, { characterId: CharacterId.Jigglypuff })).toBe(
+        false,
+      );
+      expect(isAttackState(id, { characterId: CharacterId.JigglypuffJP })).toBe(
+        false,
+      );
+    }
+
+    // Appear* stage-entry animations are NOT attacks across all original 12 families
+    const appearCases: readonly [number, readonly number[]][] = [
+      [CharacterId.Mario, [0x0dd, 0x0de]],
+      [CharacterId.Luigi, [0x0dd, 0x0de]],
+      [CharacterId.Fox, [0x0df, 0x0e0]],
+      [CharacterId.DonkeyKong, [0x0dc, 0x0dd]],
+      [CharacterId.Samus, [0x0dc, 0x0dd]],
+      [CharacterId.Link, [0x0e0, 0x0e1]],
+      [CharacterId.Yoshi, [0x0dc, 0x0dd]],
+      [CharacterId.CaptainFalcon, [0x0e0, 0x0e1, 0x0e2, 0x0e3]],
+      [CharacterId.Pikachu, [0x0dc, 0x0dd]],
+      [CharacterId.Jigglypuff, [0x0e4, 0x0e5]],
+      [CharacterId.Ness, [0x0dd, 0x0de, 0x0df, 0x0e0, 0x0e1]],
+      [CharacterId.Kirby, [0x0fa, 0x0fb]],
+    ];
+    for (const [charId, stateIds] of appearCases) {
+      for (const stateId of stateIds) {
+        expect(isAttackState(stateId, { characterId: charId })).toBe(false);
+      }
+    }
+  });
+
+  it("classifies landing, damage, electric hit, and tumble states", () => {
+    expect(isLandingState(ActionStateId.LandingLight)).toBe(true);
+    expect(isHeavyLandingState(ActionStateId.LandingLight)).toBe(false);
+
+    for (const id of [
+      ActionStateId.LandingHeavy,
+      ActionStateId.LandingSpecial,
+      ActionStateId.LandingAirN,
+      ActionStateId.LandingAirF,
+      ActionStateId.LandingAirB,
+      ActionStateId.LandingAirHi,
+      ActionStateId.LandingAirLw,
+      ActionStateId.LandingAirX,
+    ]) {
+      expect(isLandingState(id)).toBe(true);
+      expect(isHeavyLandingState(id)).toBe(true);
+    }
+    expect(isLandingState(ActionStateId.Dair)).toBe(false);
+    expect(isLandingState(ActionStateId.FallSpecial)).toBe(false);
+    expect(isLandingState(0x0dc)).toBe(false);
+    expect(isHeavyLandingState(ActionStateId.Dair)).toBe(false);
+
+    for (let id = 0x025; id <= 0x039; id++) {
+      expect(isDamageState(id)).toBe(true);
+    }
+    expect(isDamageState(0x024)).toBe(false);
+    expect(isDamageState(0x03a)).toBe(false);
+
+    expect(isElectricHitState(ActionStateId.DamageElec1)).toBe(true);
+    expect(isElectricHitState(ActionStateId.DamageElec2)).toBe(true);
+    expect(isElectricHitState(0x030)).toBe(false);
+    expect(isElectricHitState(0x033)).toBe(false);
+    expect(isElectricHitState(ActionStateId.DamageFlyRoll)).toBe(false);
+
+    for (const id of [0x033, 0x034, 0x035, 0x036, 0x037, 0x039]) {
+      expect(isTumbleState(id)).toBe(true);
+    }
+    expect(isTumbleState(0x032)).toBe(false);
+    expect(isTumbleState(ActionStateId.WallBounce)).toBe(false);
+    expect(isTumbleState(0x03a)).toBe(false);
+  });
+
+  it("classifies knockdown, prone, tech, getup, roll, ledge grab, and capture states", () => {
+    for (const id of [
+      ActionStateId.DownBoundD,
+      ActionStateId.DownBoundU,
+      ActionStateId.ShieldBreakDownBound,
+      ActionStateId.WallBounce,
+      ActionStateId.CeilingBonk,
+    ]) {
+      expect(isDownBoundState(id)).toBe(true);
+    }
+    expect(isDownBoundState(ActionStateId.DownWaitD)).toBe(false);
+    expect(isDownBoundState(ActionStateId.TechB)).toBe(false);
+
+    for (const id of [0x043, 0x044, 0x045, 0x046]) {
+      expect(isProneState(id)).toBe(true);
+    }
+    expect(isProneState(0x042)).toBe(false);
+    expect(isProneState(ActionStateId.DownStandD)).toBe(false);
+    expect(isProneState(ActionStateId.TechB)).toBe(false);
+    expect(isProneState(ActionStateId.DownForwardU)).toBe(false);
+
+    for (const id of [
+      0x043, 0x044, 0x045, 0x046, 0x047, 0x048, 0x04b, 0x04c, 0x04d, 0x04e,
+      0x04f, 0x050,
+    ]) {
+      expect(isDownState(id)).toBe(true);
+    }
+    expect(isDownState(0x042)).toBe(false);
+    expect(isDownState(ActionStateId.TechF)).toBe(false);
+    expect(isDownState(ActionStateId.TechB)).toBe(false);
+    expect(isDownState(ActionStateId.Tech)).toBe(false);
+
+    expect(isTechRollState(ActionStateId.TechF)).toBe(true);
+    expect(isTechRollState(ActionStateId.TechB)).toBe(true);
+    expect(isTechRollState(ActionStateId.Tech)).toBe(false);
+    expect(isTechRollState(ActionStateId.DownForwardD)).toBe(false);
+
+    expect(isTechState(ActionStateId.TechF)).toBe(true);
+    expect(isTechState(ActionStateId.TechB)).toBe(true);
+    expect(isTechState(ActionStateId.Tech)).toBe(true);
+    expect(isTechState(ActionStateId.DownStandU)).toBe(false);
+    expect(isTechState(ActionStateId.DownForwardD)).toBe(false);
+    expect(isTechState(ActionStateId.DownForwardU)).toBe(false);
+    expect(isTechState(ActionStateId.Clang)).toBe(false);
+
+    expect(isGetUpAttackState(ActionStateId.DownAttackD)).toBe(true);
+    expect(isGetUpAttackState(ActionStateId.DownAttackU)).toBe(true);
+    expect(isGetUpAttackState(ActionStateId.DownBackU)).toBe(false);
+    expect(isGetUpAttackState(ActionStateId.Tech)).toBe(false);
+
+    // Rolls: shield rolls, tech rolls, getup rolls, ledge escape rolls (NOT CliffClimb*!)
+    for (const id of [
+      ActionStateId.RollF,
+      ActionStateId.RollB,
+      ActionStateId.TechF,
+      ActionStateId.TechB,
+      ActionStateId.DownForwardD,
+      ActionStateId.DownForwardU,
+      ActionStateId.DownBackD,
+      ActionStateId.DownBackU,
+      ActionStateId.CliffEscapeQuick,
+      ActionStateId.CliffEscapeQuick2,
+      ActionStateId.CliffEscapeSlow,
+      ActionStateId.CliffEscapeSlow2,
+    ]) {
+      expect(isRollState(id)).toBe(true);
+    }
+    expect(isRollState(ActionStateId.DownStandD)).toBe(false);
+    expect(isRollState(ActionStateId.DownStandU)).toBe(false);
+    expect(isRollState(ActionStateId.CliffClimbQuick3)).toBe(false);
+    expect(isRollState(ActionStateId.CliffClimbSlow3)).toBe(false);
+    expect(isRollState(ActionStateId.CliffAttackSlow2)).toBe(false);
+    expect(isRollState(0x064)).toBe(false);
+
+    for (const id of [
+      ActionStateId.RollF,
+      ActionStateId.TechF,
+      ActionStateId.DownForwardD,
+      ActionStateId.DownForwardU,
+      ActionStateId.CliffEscapeQuick,
+      ActionStateId.CliffEscapeQuick2,
+      ActionStateId.CliffEscapeSlow,
+      ActionStateId.CliffEscapeSlow2,
+    ]) {
+      expect(isRollForwardState(id)).toBe(true);
+    }
+    for (const id of [
+      ActionStateId.RollB,
+      ActionStateId.TechB,
+      ActionStateId.DownBackD,
+      ActionStateId.DownBackU,
+      ActionStateId.CliffClimbQuick3,
+      ActionStateId.CliffClimbSlow3,
+    ]) {
+      expect(isRollForwardState(id)).toBe(false);
+    }
+
+    expect(isLedgeGrabState(ActionStateId.CliffCatch)).toBe(true);
+    expect(isLedgeGrabState(ActionStateId.CliffWait)).toBe(true);
+    expect(isLedgeGrabState(ActionStateId.ClangRecoil)).toBe(false);
+    expect(isLedgeGrabState(ActionStateId.CliffQuick)).toBe(false);
+
+    for (let id = 0x0ab; id <= 0x0bc; id++) {
+      expect(isCaptureState(id)).toBe(true);
+    }
+    expect(isCaptureState(ActionStateId.CaptureEgg)).toBe(true);
+    expect(isCaptureState(ActionStateId.ThrowB)).toBe(false);
+    expect(isCaptureState(ActionStateId.Taunt)).toBe(false);
+  });
 });
 
 describe("Character-specific action state lookups (>= 0x0DC)", () => {
@@ -299,6 +721,32 @@ describe("Character-specific action state lookups (>= 0x0DC)", () => {
   it("falls back to the generic placeholder when no characterId is given", () => {
     expect(getActionStateName(0x0dc)).toBe("Special 0xdc");
   });
+
+  it("exposes getCharacterFamily and getCharacterActionStateNames for verified movesets", () => {
+    expect(getCharacterFamily(CharacterId.Mario)).toBe("mario");
+    expect(getCharacterFamily(CharacterId.MarioJP)).toBe("mario");
+    expect(getCharacterFamily(CharacterId.PolygonMario)).toBe("mario");
+    expect(getCharacterFamily(CharacterId.Luigi)).toBe("luigi");
+    expect(getCharacterFamily(CharacterId.Kirby)).toBe("kirby");
+    expect(getCharacterFamily(CharacterId.JigglypuffEU)).toBe("jigglypuff");
+    expect(getCharacterFamily(CharacterId.Bowser)).toBeNull();
+    expect(getCharacterFamily(CharacterId.DrMario)).toBeNull();
+    expect(getCharacterFamily(CharacterId.GiantDK)).toBeNull();
+
+    const marioTable = getCharacterActionStateNames(CharacterId.Mario);
+    expect(marioTable).toBeDefined();
+    expect(marioTable?.[0x0dc]).toBe("Attack13");
+    expect(marioTable?.[0x0df]).toBe("SpecialN");
+    expect(getCharacterActionStateNames(CharacterId.Luigi)).toBe(marioTable);
+    expect(getCharacterActionStateNames(CharacterId.MarioJP)).toBe(marioTable);
+
+    const kirbyTable = getCharacterActionStateNames(CharacterId.Kirby);
+    expect(kirbyTable?.[0x0df]).toBe("JumpAerialF1");
+    expect(kirbyTable?.[0x12e]).toBe("CopyYoshiSpecialAirNRelease");
+
+    expect(getCharacterActionStateNames(CharacterId.Bowser)).toBeUndefined();
+    expect(getCharacterActionStateNames(CharacterId.Falco)).toBeUndefined();
+  });
 });
 
 describe("Remix Gameplay/Stage Setting lookups", () => {
@@ -324,6 +772,33 @@ describe("GoodName scoping", () => {
     expect(defs.goodName).toBe(GoodName.SmashRemix2_0_1);
     expect(defs.getCharacterName(CharacterId.Mario, "en")).toBe("Mario");
     expect(defs.getStageName(StageId.DreamLand, "en")).toBe("Dream Land");
+    expect(defs.getCharacterFamily(CharacterId.Fox)).toBe("fox");
+    expect(defs.getCharacterActionStateNames(CharacterId.Fox)?.[0x0e1]).toBe(
+      "SpecialN",
+    );
+    expect(defs.isDeadState(ActionStateId.DeadD)).toBe(true);
+    expect(defs.isRespawnState(ActionStateId.ReviveWait)).toBe(true);
+    expect(defs.isDeadOrRespawningState(ActionStateId.Entry)).toBe(true);
+    expect(defs.isCrouchState(ActionStateId.CrouchIdle)).toBe(true);
+    expect(defs.isJumpSquatState(ActionStateId.JumpSquat)).toBe(true);
+    expect(defs.isJumpState(0x0df, CharacterId.Kirby)).toBe(true);
+    expect(defs.isAttackState(0x0df, CharacterId.Kirby)).toBe(false);
+    expect(defs.isAttackState(0x0df, CharacterId.Mario)).toBe(true);
+    expect(defs.isLandingState(ActionStateId.LandingAirF)).toBe(true);
+    expect(defs.isHeavyLandingState(ActionStateId.LandingAirF)).toBe(true);
+    expect(defs.isDamageState(ActionStateId.DamageElec1)).toBe(true);
+    expect(defs.isElectricHitState(ActionStateId.DamageElec2)).toBe(true);
+    expect(defs.isTumbleState(ActionStateId.Tumble)).toBe(true);
+    expect(defs.isDownBoundState(ActionStateId.DownBoundU)).toBe(true);
+    expect(defs.isProneState(ActionStateId.DownWaitU)).toBe(true);
+    expect(defs.isDownState(ActionStateId.DownStandU)).toBe(true);
+    expect(defs.isTechRollState(ActionStateId.TechB)).toBe(true);
+    expect(defs.isTechState(ActionStateId.Tech)).toBe(true);
+    expect(defs.isGetUpAttackState(ActionStateId.DownAttackD)).toBe(true);
+    expect(defs.isRollState(ActionStateId.CliffEscapeQuick)).toBe(true);
+    expect(defs.isRollForwardState(ActionStateId.DownForwardU)).toBe(true);
+    expect(defs.isLedgeGrabState(ActionStateId.CliffWait)).toBe(true);
+    expect(defs.isCaptureState(ActionStateId.CaptureEgg)).toBe(true);
   });
 
   it("top-level helpers accept goodName in options object", () => {
