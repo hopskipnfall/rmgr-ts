@@ -2,6 +2,7 @@ import { BinaryReader } from "./binary.js";
 import { inflate } from "./compression.js";
 import {
   CLIENT_NAME_WIDTH,
+  EVENT_PAYLOAD_SIZES,
   EventCode,
   FORMAT_VERSION,
   GAME_FAMILY_WIDTH,
@@ -9,7 +10,6 @@ import {
   HEADER_SIZE,
   ITEM_UPDATE_SIZE_WITHOUT_SCALE,
   MAGIC,
-  MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS,
   MIN_READABLE_FORMAT_VERSION,
   PLAYER_NAME_WIDTH,
   SMASH_64_FAMILY,
@@ -184,7 +184,7 @@ function parseMatchSettings(
     portHandicap,
     portCpuLevel,
   };
-  if (declaredSize <= MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS) return base;
+  if (declaredSize < EVENT_PAYLOAD_SIZES[EventCode.MatchSettings]) return base;
 
   const rngSeed = reader.readI32();
   const gameplaySettings: RemixGameplaySettings = {
@@ -245,12 +245,14 @@ function parseInputFrame(reader: BinaryReader): InputFrame {
 
 /**
  * `declaredSize` is this file's own EventPayloads size for StateFrame: the
- * trailing scaleX/scaleY/characterSpecific (recorder schema 2+) are only read
- * when it includes them, so schema-1 files (50 bytes) parse exactly as before.
+ * trailing scaleX/scaleY/characterSpecific/shieldHealth/specialHitStatus/
+ * knockbackResist fields (v5 recorder schema 2+, v6 smash64 family v1) are
+ * only read when it includes them, so legacy v5 schema-1 files (50 bytes)
+ * parse without them.
  */
 function parseStateFrame(
   reader: BinaryReader,
-  declaredSize: number = STATE_FRAME_SIZE_SCHEMA_1,
+  declaredSize: number,
 ): StateFrame {
   const frame = reader.readI32();
   const port = reader.readU8() as PortIndex;
@@ -321,8 +323,9 @@ function parseMatchResult(reader: BinaryReader): MatchResult {
 
 /**
  * `declaredSize` is this file's own EventPayloads size for ItemUpdate: the
- * trailing scaleX/scaleY (recorder schema 2+) are only read when it includes
- * them, so schema-1 files (25 bytes) parse exactly as before, with no scale.
+ * trailing scaleX/scaleY (v5 recorder schema 2+, v6 smash64 family v1) are
+ * only read when it includes them, so legacy v5 schema-1 files (25 bytes)
+ * parse without them.
  */
 function parseItemUpdate(
   reader: BinaryReader,
@@ -365,10 +368,11 @@ interface MutableFrameEntry {
 }
 
 /**
- * Reads a single event's payload, skipping any trailing bytes this
- * package's parser doesn't understand yet (a future schema version's
- * appended fields) - the forward-compat mechanism every event relies on.
- * `declaredSize` comes from this file's own `EventPayloads` event.
+ * Reads a single event's payload from a slice bounded to `declaredSize` bytes,
+ * automatically advancing past any trailing bytes this parser doesn't know
+ * yet (forward compatibility for future family versions) and preventing
+ * `parseFn` from ever reading into adjacent events if `declaredSize` is too
+ * small. `declaredSize` comes from this file's own `EventPayloads` event.
  */
 function readKnownPayload<T>(
   reader: BinaryReader,
@@ -376,18 +380,18 @@ function readKnownPayload<T>(
   parseFn: (reader: BinaryReader) => T,
 ): T {
   const start = reader.position;
-  const value = parseFn(reader);
-  const stillUnread = declaredSize - (reader.position - start);
-  if (stillUnread > 0) {
-    reader.skip(stillUnread);
-  } else if (stillUnread < 0) {
+  const payloadBytes = reader.readBytes(declaredSize);
+  const payloadReader = new BinaryReader(payloadBytes);
+  try {
+    return parseFn(payloadReader);
+  } catch (err) {
+    if (err instanceof ReplayParseError) throw err;
     throw new ReplayParseError(
-      `event at offset ${start} declared ${declaredSize} bytes but this parser read ${
-        reader.position - start
+      `failed to parse ${declaredSize}-byte event payload at offset ${start}: ${
+        err instanceof Error ? err.message : String(err)
       }`,
     );
   }
-  return value;
 }
 
 function requireDeclaredSize(
@@ -423,9 +427,9 @@ function requireDeclaredSize(
  * `clientName`) per `docs/RMGR_SPEC.md` §3.2.
  *
  * @throws {ReplayParseError} if the magic bytes or version are wrong, the
- *   header or compressed stream is truncated, an unrecognized event code has
- *   no declared size to skip by, a `MatchStart`/`MatchEnd` is missing, or an
- *   `InputFrame`/`StateFrame` pair for some frame+port is incomplete.
+ *   header or event stream is truncated or corrupt, an unrecognized event
+ *   code has no declared size to skip by, a `MatchStart`/`MatchEnd` is
+ *   missing, or a `StateFrame` has no matching `InputFrame`.
  */
 export async function parseReplay(data: Uint8Array): Promise<Replay> {
   const headerReader = new BinaryReader(data);
@@ -444,29 +448,32 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     headerSize,
     headerSize + header.compressedLength,
   );
-  const eventBytes =
-    header.compressedLength === 0
-      ? new Uint8Array(0)
-      : await inflate(compressed);
+  let eventBytes: Uint8Array;
+  try {
+    eventBytes =
+      header.compressedLength === 0
+        ? new Uint8Array(0)
+        : await inflate(compressed);
+  } catch (err) {
+    throw new ReplayParseError(
+      `failed to decompress event stream: ${
+        err instanceof Error && err.message ? err.message : String(err)
+      }`,
+    );
+  }
   if (eventBytes.byteLength !== header.uncompressedLength) {
     throw new ReplayParseError(
       `header declares uncompressedLength ${header.uncompressedLength}, but decompressing ` +
         `the event stream produced ${eventBytes.byteLength} bytes`,
     );
   }
+  if (eventBytes.byteLength === 0) {
+    throw new ReplayParseError("decompressed event stream is empty");
+  }
 
   const isSmash64 = header.gameFamily === SMASH_64_FAMILY;
 
   const reader = new BinaryReader(eventBytes);
-
-  const firstCode = reader.readU8();
-  if (firstCode !== EventCode.EventPayloads) {
-    throw new ReplayParseError(
-      `expected EventPayloads (0x${EventCode.EventPayloads.toString(16)}) as the first event, ` +
-        `got 0x${firstCode.toString(16)}`,
-    );
-  }
-  const declaredSizes = parseEventPayloads(reader);
 
   let matchStart: MatchStart | undefined;
   let matchSettings: MatchSettings | null = null;
@@ -493,138 +500,156 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     return entry;
   };
 
-  const skipUnknownEvent = (code: number): void => {
-    const size = declaredSizes.get(code);
-    if (size === undefined) {
+  try {
+    const firstCode = reader.readU8();
+    if (firstCode !== EventCode.EventPayloads) {
       throw new ReplayParseError(
-        `unrecognized event code 0x${code.toString(16)} with no declared size in EventPayloads`,
+        `expected EventPayloads (0x${EventCode.EventPayloads.toString(16)}) as the first event, ` +
+          `got 0x${firstCode.toString(16)}`,
       );
     }
-    reader.skip(size);
-  };
+    const declaredSizes = parseEventPayloads(reader);
 
-  while (reader.hasMore()) {
-    const code = reader.readU8();
-    switch (code) {
-      case EventCode.MatchStart:
-        matchStart = readKnownPayload(
-          reader,
-          requireDeclaredSize(
+    const skipUnknownEvent = (code: number): void => {
+      const size = declaredSizes.get(code);
+      if (size === undefined) {
+        throw new ReplayParseError(
+          `unrecognized event code 0x${code.toString(16)} with no declared size in EventPayloads`,
+        );
+      }
+      reader.skip(size);
+    };
+
+    while (reader.hasMore()) {
+      const code = reader.readU8();
+      switch (code) {
+        case EventCode.MatchStart:
+          matchStart = readKnownPayload(
+            reader,
+            requireDeclaredSize(
+              declaredSizes,
+              EventCode.MatchStart,
+              "MatchStart",
+            ),
+            parseMatchStart,
+          );
+          break;
+        case EventCode.InputFrame: {
+          const input = readKnownPayload(
+            reader,
+            requireDeclaredSize(
+              declaredSizes,
+              EventCode.InputFrame,
+              "InputFrame",
+            ),
+            parseInputFrame,
+          );
+          entryFor(input.frame, input.port).input = input;
+          break;
+        }
+        case EventCode.MatchEnd:
+          matchEnd = readKnownPayload(
+            reader,
+            requireDeclaredSize(declaredSizes, EventCode.MatchEnd, "MatchEnd"),
+            parseMatchEnd,
+          );
+          break;
+        case EventCode.MatchSettings: {
+          if (!isSmash64) {
+            skipUnknownEvent(code);
+            break;
+          }
+          const matchSettingsSize = requireDeclaredSize(
             declaredSizes,
-            EventCode.MatchStart,
-            "MatchStart",
-          ),
-          parseMatchStart,
-        );
-        break;
-      case EventCode.InputFrame: {
-        const input = readKnownPayload(
-          reader,
-          requireDeclaredSize(
+            EventCode.MatchSettings,
+            "MatchSettings",
+          );
+          matchSettings = readKnownPayload(reader, matchSettingsSize, (r) =>
+            parseMatchSettings(r, matchSettingsSize),
+          );
+          break;
+        }
+        case EventCode.StateFrame: {
+          if (!isSmash64) {
+            skipUnknownEvent(code);
+            break;
+          }
+          const stateFrameSize = requireDeclaredSize(
             declaredSizes,
-            EventCode.InputFrame,
-            "InputFrame",
-          ),
-          parseInputFrame,
-        );
-        entryFor(input.frame, input.port).input = input;
-        break;
-      }
-      case EventCode.MatchEnd:
-        matchEnd = readKnownPayload(
-          reader,
-          requireDeclaredSize(declaredSizes, EventCode.MatchEnd, "MatchEnd"),
-          parseMatchEnd,
-        );
-        break;
-      case EventCode.MatchSettings: {
-        if (!isSmash64) {
-          skipUnknownEvent(code);
+            EventCode.StateFrame,
+            "StateFrame",
+          );
+          const state = readKnownPayload(reader, stateFrameSize, (r) =>
+            parseStateFrame(r, stateFrameSize),
+          );
+          entryFor(state.frame, state.port).state = state;
           break;
         }
-        const matchSettingsSize = requireDeclaredSize(
-          declaredSizes,
-          EventCode.MatchSettings,
-          "MatchSettings",
-        );
-        matchSettings = readKnownPayload(reader, matchSettingsSize, (r) =>
-          parseMatchSettings(r, matchSettingsSize),
-        );
-        break;
-      }
-      case EventCode.StateFrame: {
-        if (!isSmash64) {
-          skipUnknownEvent(code);
+        case EventCode.MatchResult:
+          if (!isSmash64) {
+            skipUnknownEvent(code);
+            break;
+          }
+          matchResult = readKnownPayload(
+            reader,
+            requireDeclaredSize(
+              declaredSizes,
+              EventCode.MatchResult,
+              "MatchResult",
+            ),
+            parseMatchResult,
+          );
           break;
-        }
-        const stateFrameSize = requireDeclaredSize(
-          declaredSizes,
-          EventCode.StateFrame,
-          "StateFrame",
-        );
-        const state = readKnownPayload(reader, stateFrameSize, (r) =>
-          parseStateFrame(r, stateFrameSize),
-        );
-        entryFor(state.frame, state.port).state = state;
-        break;
-      }
-      case EventCode.MatchResult:
-        if (!isSmash64) {
-          skipUnknownEvent(code);
-          break;
-        }
-        matchResult = readKnownPayload(
-          reader,
-          requireDeclaredSize(
+        case EventCode.ItemUpdate: {
+          if (!isSmash64) {
+            skipUnknownEvent(code);
+            break;
+          }
+          const itemUpdateSize = requireDeclaredSize(
             declaredSizes,
-            EventCode.MatchResult,
-            "MatchResult",
-          ),
-          parseMatchResult,
-        );
-        break;
-      case EventCode.ItemUpdate: {
-        if (!isSmash64) {
-          skipUnknownEvent(code);
+            EventCode.ItemUpdate,
+            "ItemUpdate",
+          );
+          const item = readKnownPayload(reader, itemUpdateSize, (r) =>
+            parseItemUpdate(r, itemUpdateSize),
+          );
+          let items = itemsByFrame.get(item.frame);
+          if (!items) {
+            items = [];
+            itemsByFrame.set(item.frame, items);
+          }
+          items.push(item);
           break;
         }
-        const itemUpdateSize = requireDeclaredSize(
-          declaredSizes,
-          EventCode.ItemUpdate,
-          "ItemUpdate",
-        );
-        const item = readKnownPayload(reader, itemUpdateSize, (r) =>
-          parseItemUpdate(r, itemUpdateSize),
-        );
-        let items = itemsByFrame.get(item.frame);
-        if (!items) {
-          items = [];
-          itemsByFrame.set(item.frame, items);
-        }
-        items.push(item);
-        break;
-      }
-      case EventCode.StageHazardUpdate: {
-        if (!isSmash64) {
-          skipUnknownEvent(code);
+        case EventCode.StageHazardUpdate: {
+          if (!isSmash64) {
+            skipUnknownEvent(code);
+            break;
+          }
+          const hazard = readKnownPayload(
+            reader,
+            requireDeclaredSize(
+              declaredSizes,
+              EventCode.StageHazardUpdate,
+              "StageHazardUpdate",
+            ),
+            parseStageHazardUpdate,
+          );
+          hazardFlagsByFrame.set(hazard.frame, hazard.hazardFlags);
           break;
         }
-        const hazard = readKnownPayload(
-          reader,
-          requireDeclaredSize(
-            declaredSizes,
-            EventCode.StageHazardUpdate,
-            "StageHazardUpdate",
-          ),
-          parseStageHazardUpdate,
-        );
-        hazardFlagsByFrame.set(hazard.frame, hazard.hazardFlags);
-        break;
+        default:
+          skipUnknownEvent(code);
+          break;
       }
-      default:
-        skipUnknownEvent(code);
-        break;
     }
+  } catch (err) {
+    if (err instanceof ReplayParseError) throw err;
+    throw new ReplayParseError(
+      `malformed event stream: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
   }
 
   if (!matchStart) {

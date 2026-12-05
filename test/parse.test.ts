@@ -608,4 +608,109 @@ describe("parseReplay legacy v5 compatibility", () => {
     expect(parsed.matchResult).toBeNull();
     expect(parsed.frames[0]?.ports[0]?.input.buttons).toBe(0x4000);
   });
+
+  it("reads a legacy v5 file whose total size is smaller than the v6 HEADER_SIZE (136 bytes)", async () => {
+    const w = new BinaryWriter();
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(2);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchStart);
+    w.writeBytes(new Uint8Array(132)); // all-zero names/slots compress very tightly
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(0);
+    w.writeU8(1);
+
+    const v5Bytes = await buildV5RawFile(w.toUint8Array(), "", 0);
+    expect(v5Bytes.byteLength).toBeLessThan(HEADER_SIZE);
+
+    const parsed = await parseReplay(v5Bytes);
+    expect(parsed.header.version).toBe(5);
+    expect(parsed.frames).toEqual([]);
+  });
+
+  it("wraps corrupt deflate, empty stream, under-declared size, and truncated event stream errors in ReplayParseError", async () => {
+    // Corrupt deflate bytes
+    const valid = await serializeReplay(makeReplay());
+    const corrupt = new Uint8Array(valid);
+    corrupt.fill(0xff, HEADER_SIZE);
+    await expect(parseReplay(corrupt)).rejects.toThrow(ReplayParseError);
+
+    // Empty stream (compressedLength === 0, uncompressedLength === 0)
+    const emptyHeader = new BinaryWriter();
+    emptyHeader.writeBytes(new TextEncoder().encode(MAGIC));
+    emptyHeader.writeU8(FORMAT_VERSION);
+    emptyHeader.writeU16(0);
+    emptyHeader.writeU8(0);
+    emptyHeader.writeFixedString("", GAME_FAMILY_WIDTH);
+    emptyHeader.writeFixedString("Empty", GOOD_NAME_WIDTH);
+    emptyHeader.writeFixedString("", CLIENT_NAME_WIDTH);
+    emptyHeader.writeU64(0);
+    emptyHeader.writeU32(0);
+    emptyHeader.writeU32(0);
+    await expect(parseReplay(emptyHeader.toUint8Array())).rejects.toThrow(
+      ReplayParseError,
+    );
+
+    // Under-declared MatchEnd size (2 bytes instead of 5)
+    const under = new BinaryWriter();
+    under.writeU8(EventCode.EventPayloads);
+    under.writeU8(2);
+    under.writeU8(EventCode.MatchStart);
+    under.writeU16(132);
+    under.writeU8(EventCode.MatchEnd);
+    under.writeU16(2);
+    under.writeU8(EventCode.MatchStart);
+    under.writeBytes(new Uint8Array(132));
+    under.writeU8(EventCode.MatchEnd);
+    under.writeBytes(new Uint8Array(2));
+    await expect(
+      parseReplay(await buildRawFile(under.toUint8Array(), "")),
+    ).rejects.toThrow(ReplayParseError);
+
+    // Truncated inside decompressed event stream (MatchStart cut short)
+    const cut = new BinaryWriter();
+    cut.writeU8(EventCode.EventPayloads);
+    cut.writeU8(1);
+    cut.writeU8(EventCode.MatchStart);
+    cut.writeU16(132);
+    cut.writeU8(EventCode.MatchStart);
+    cut.writeBytes(new Uint8Array(10));
+    await expect(
+      parseReplay(await buildRawFile(cut.toUint8Array(), "")),
+    ).rejects.toThrow(ReplayParseError);
+  });
+
+  it("skips extra bytes when MatchSettings declares an intermediate size between 32 and 75", async () => {
+    const w = new BinaryWriter();
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(4);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(40); // between 32 and 75
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+
+    w.writeU8(EventCode.MatchStart);
+    w.writeBytes(new Uint8Array(132));
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU8(0x06); // stageId
+    w.writeBytes(new Uint8Array(39)); // remaining 31 base + 8 unknown trailing bytes
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(0);
+    w.writeU8(1);
+    w.writeU8(EventCode.MatchResult);
+    w.writeBytes(new Uint8Array(4));
+
+    const parsed = await parseReplay(
+      await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY),
+    );
+    expect(parsed.matchSettings?.stageId).toBe(0x06);
+    expect(parsed.matchSettings).not.toHaveProperty("rngSeed");
+  });
 });

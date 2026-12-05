@@ -8,11 +8,6 @@ game state for _Super Smash Bros. (N64) — Smash Remix_.
 > endorsed by, or sponsored by Nintendo. "Super Smash Bros." and other
 > referenced trademarks are the property of their respective owners.
 
-> **Alpha software.** This package and the `.rmgr` format it implements are
-> under active early development and subject to change without notice.
-> Replay files created with the current version of RMG-K are not guaranteed
-> to keep working with future versions of this package, or vice versa.
-
 > **Format version 6 (with version 5 read support).** `serializeReplay`
 > writes format version 6 (the first stable version of `.rmgr`);
 > `parseReplay` reads both version 5 and version 6 files. Earlier prototype
@@ -104,10 +99,10 @@ the event stream is zlib-compressed (see `docs/RMGR_SPEC.md` §3.4), and
 decompression goes through the async Web Streams `DecompressionStream` API
 (available in Node 18+ and every modern browser, no external dependency).
 Throws `ReplayParseError` for structurally invalid data (bad magic bytes, an
-unsupported version, a truncated compressed stream, a missing
-`MatchStart`/`MatchEnd`, a recognized `gameFamily` missing its
+unsupported version, a truncated header or event stream, corrupt deflate data,
+a missing `MatchStart`/`MatchEnd`, a recognized `gameFamily` missing its
 `MatchSettings`/`MatchResult`, an unrecognized event code with no declared
-size to skip by, or an unpaired `InputFrame`/`StateFrame`).
+size to skip by, or a `StateFrame` with no matching `InputFrame`).
 
 A valid v5/v6 file is always the complete output of a match that reached
 `MatchEnd` — the writer buffers the whole match in memory and only writes
@@ -171,8 +166,9 @@ replace it.
 - `SerializableReplay` — the subset `serializeReplay` needs; you never
   construct a `header` yourself.
 - Core (always present): `MatchStart`, `InputFrame`, `MatchEnd`.
-- `smash64`-family extension (present only when recognized): `MatchSettings`,
-  `StateFrame`, `ItemUpdate`.
+- `smash64`-family extension (present only when recognized): `MatchSettings`
+  (with `RemixGameplaySettings`/`RemixStageSettings`), `StateFrame`,
+  `ItemUpdate`, `MatchResult`.
 - `Frame`, `FramePortData` (`input` always, `state` only for a recognized
   family).
 - `PortIndex` (`0 | 1 | 2 | 3`), `SlotType` (`"human" | "cpu" | "empty"`),

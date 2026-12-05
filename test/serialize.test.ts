@@ -432,4 +432,35 @@ describe("serializeReplay wire format", () => {
       serializeReplay({ ...FIXTURE, gameFamily: "mk64" }),
     ).rejects.toThrow(/unsupported gameFamily "mk64"/);
   });
+
+  it("rejects mismatched gameFamily and matchSettings/matchResult", async () => {
+    await expect(
+      serializeReplay({ ...FIXTURE, matchSettings: null }),
+    ).rejects.toThrow(/matchSettings\/matchResult/);
+    await expect(
+      serializeReplay({ ...FIXTURE, matchResult: null }),
+    ).rejects.toThrow(/matchSettings\/matchResult/);
+    await expect(
+      serializeReplay(
+        makeCoreOnlyReplay({ matchSettings: FIXTURE.matchSettings! }),
+      ),
+    ).rejects.toThrow(/gameFamily is empty/);
+  });
+
+  it("zero-pads clientName when omitted and writes only the 3 core EventPayloads entries for core-only files", async () => {
+    const core = makeCoreOnlyReplay();
+    const { clientName: _omit, ...withoutClient } = core;
+    void _omit;
+    const bytes = await serializeReplay(withoutClient);
+    const clientSlice = bytes.subarray(0x58, 0x58 + CLIENT_NAME_WIDTH);
+    expect(clientSlice.every((b) => b === 0)).toBe(true);
+
+    const view = new DataView(bytes.buffer, bytes.byteOffset, HEADER_SIZE);
+    const compressedLength = view.getUint32(0x84, true);
+    const decompressed = await inflate(
+      bytes.subarray(HEADER_SIZE, HEADER_SIZE + compressedLength),
+    );
+    expect(decompressed[0]).toBe(0x01); // EventPayloads
+    expect(decompressed[1]).toBe(3); // MatchStart, InputFrame, MatchEnd only
+  });
 });
