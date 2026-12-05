@@ -1,45 +1,51 @@
 import { describe, expect, it } from "vitest";
 import {
+  CLIENT_NAME_WIDTH,
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
   SMASH_64_FAMILY,
+  SMASH_64_FAMILY_VERSION,
 } from "../src/constants.js";
 import { inflate } from "../src/compression.js";
 import { serializeReplay } from "../src/serialize.js";
 import type { SerializableReplay } from "../src/types.js";
+import {
+  makeCoreOnlyReplay,
+  makeGameplaySettings,
+  makeStageSettings,
+} from "./fixtures.js";
 
 const FIXTURE_GOOD_NAME = "SmashRemix2.0.1";
-const FIXTURE_RECORDER_SCHEMA_VERSION = 1;
+const FIXTURE_CLIENT_NAME = "RMG-K v0.9.16";
+const FIXTURE_FAMILY_VERSION = SMASH_64_FAMILY_VERSION;
 const FIXTURE_RECORDED_AT_EPOCH_MILLIS = 1_766_000_000_000;
 
 /**
  * Independently builds the exact *uncompressed event stream* bytes
- * `docs/RMGR_SPEC.md` specifies for a small, fully-known fixture replay,
- * using nothing from `src/binary.ts` or `src/serialize.ts` — a plain
- * `DataView` at hand-computed offsets. This is the real cross-check:
- * `roundtrip.test.ts` only proves `serializeReplay` and `parseReplay` agree
- * with *each other*, which can't catch both of them sharing the same wrong
- * offset. This test proves `serializeReplay` matches the written spec (and
- * therefore the C++ writer, which the spec also describes) byte for byte -
- * for the compressed block itself, only that decompressing it reproduces
- * these exact bytes, since deflate's compressed *encoding* isn't part of
- * the spec (only "zlib deflate" is), while the decompressed content is.
+ * `docs/RMGR_SPEC.md` (format v6, `smash64` family v1) specifies for a small,
+ * fully-known fixture replay, using nothing from `src/binary.ts` or
+ * `src/serialize.ts` — a plain `DataView` at hand-computed offsets. This is
+ * the real cross-check: `roundtrip.test.ts` only proves `serializeReplay` and
+ * `parseReplay` agree with *each other*, which can't catch both of them
+ * sharing the same wrong offset. This test proves `serializeReplay` matches
+ * the written spec (and therefore the C++ writer, which the spec also
+ * describes) byte for byte - for the compressed block itself, only that
+ * decompressing it reproduces these exact bytes, since deflate's compressed
+ * *encoding* isn't part of the spec (only "zlib deflate" is), while the
+ * decompressed content is.
  */
 function buildExpectedEventBytes(): Uint8Array {
   const EVENT_STREAM_SIZE =
     26 /* EventPayloads: code(1) + count(1) + 8 entries * 3 bytes each (24) */ +
     (1 + 132) /* MatchStart */ +
-    (1 + 32) /* MatchSettings */ +
+    (1 + 75) /* MatchSettings */ +
     (1 + 9) /* InputFrame */ +
-    (1 + 50) /* StateFrame */ +
+    (1 + 71) /* StateFrame */ +
+    (1 + 33) /* ItemUpdate */ +
+    (1 + 5) /* StageHazardUpdate */ +
     (1 + 5) /* MatchEnd */ +
     (1 + 4); /* MatchResult */
-  // No ItemUpdate/StageHazardUpdate events themselves - the fixture frame
-  // has no items and hazardFlags is 0 - only EventPayloads' declared entry
-  // for each (this package's writer always declares every smash64-family
-  // event type when the family is recognized, even for a match with none
-  // of that type ever recorded).
 
   const buf = new ArrayBuffer(EVENT_STREAM_SIZE);
   const view = new DataView(buf);
@@ -86,13 +92,13 @@ function buildExpectedEventBytes(): Uint8Array {
   putU8(0x05);
   putU16(5); // MatchEnd
   putU8(0x04);
-  putU16(50); // StateFrame
+  putU16(71); // StateFrame
   putU8(0x06);
-  putU16(25); // ItemUpdate
+  putU16(33); // ItemUpdate
   putU8(0x07);
   putU16(5); // StageHazardUpdate
   putU8(0x08);
-  putU16(32); // MatchSettings
+  putU16(75); // MatchSettings
   putU8(0x09);
   putU16(4); // MatchResult
 
@@ -141,6 +147,48 @@ function buildExpectedEventBytes(): Uint8Array {
   putU8(0);
   putU8(0);
   putU8(0);
+  putI32(0x12345678); // rngSeed (0x20)
+  // 31 Gameplay Settings (0x24..0x42)
+  putU8(1); // hitstun = Melee
+  putU8(2); // hitlag = Melee
+  putU8(0); // di
+  putU8(0); // japaneseSounds
+  putU8(0); // japaneseStunSleep
+  putU8(0); // momentumSlide
+  putU8(0); // shieldStun
+  putU8(3); // zCancel = Auto
+  putU8(0); // punishFailedZCancel
+  putU8(0); // improvedAI
+  putU8(0); // tripping
+  putU8(0); // rage
+  putU8(0); // footstoolJumping
+  putU8(0); // airDodging
+  putU8(0); // jabLocking
+  putU8(0); // edgeCJumping
+  putU8(0); // perfectShielding
+  putU8(0); // parrying
+  putU8(0); // spotDodging
+  putU8(0); // fastFallAerials
+  putU8(0); // ledgeTrumping
+  putU8(0); // wallTeching
+  putU8(0); // chargeSmashes
+  putU8(0); // itemContainers
+  putU8(0); // gameSpeed
+  putU8(0); // specialZoom
+  putU8(0); // blastzoneWarp
+  putU8(0); // singleButtonMode
+  putU8(0); // allItemsRDropAerial
+  putU8(0); // moveStaling
+  putU8(4); // stopwatchItem = Backfire Never
+  // 8 Stage Settings (0x43..0x4A)
+  putU8(1); // stageSelectLayout = Tournament
+  putU8(0); // hazardMode
+  putU8(0); // whispyMode
+  putU8(0); // saffronPokemonRate
+  putU8(0); // pokemonAnnouncer
+  putU8(0); // dragonKingHUD
+  putU8(0); // cameraMode
+  putU8(1); // yoshiIslandCloudAnims = On
 
   // --- InputFrame (0x03), frame 0, port 0 ---
   putU8(0x03);
@@ -165,11 +213,34 @@ function buildExpectedEventBytes(): Uint8Array {
   putI8(2); // stocksRemaining
   putU8(1); // jumpsRemaining
   putU8(0); // groundedState (0 = grounded)
-  putU8(0); // hurtboxState
+  putU8(1); // hurtboxState (normal)
   putU16(0); // hitstunCounter
   putU32(5); // actionFrameCounter
   putU32(3); // comboHitCount
   putU32(27); // comboDamage
+  putF32(1.0); // scaleX
+  putF32(1.0); // scaleY
+  putI32(0); // characterSpecific
+  putI32(55); // shieldHealth
+  putU8(2); // specialHitStatus (respawn invincibility)
+  putF32(140.0); // knockbackResist
+
+  // --- ItemUpdate (0x06), frame 0 ---
+  putU8(0x06);
+  putI32(0); // frame
+  putU32(0x80123456); // objectAddress
+  putU8(5); // linkId: Weapon
+  putI32(0x02); // kind: ChargeShot
+  putF32(12.5); // positionX
+  putF32(-3.25); // positionY
+  putF32(0.0); // positionZ
+  putF32(5.0); // scaleX
+  putF32(5.0); // scaleY
+
+  // --- StageHazardUpdate (0x07), frame 0 ---
+  putU8(0x07);
+  putI32(0); // frame
+  putU8(0x03); // hazardFlags: Whispy blowing right
 
   // --- MatchEnd (0x05) ---
   putU8(0x05);
@@ -193,8 +264,9 @@ function buildExpectedEventBytes(): Uint8Array {
 
 const FIXTURE: SerializableReplay = {
   gameFamily: SMASH_64_FAMILY,
+  familyVersion: FIXTURE_FAMILY_VERSION,
   goodName: FIXTURE_GOOD_NAME,
-  recorderSchemaVersion: FIXTURE_RECORDER_SCHEMA_VERSION,
+  clientName: FIXTURE_CLIENT_NAME,
   recordedAtEpochMillis: FIXTURE_RECORDED_AT_EPOCH_MILLIS,
   matchStart: {
     playerNames: ["Alice", "Bob", "", ""],
@@ -215,6 +287,17 @@ const FIXTURE: SerializableReplay = {
     portTeam: [1, 2, 0, 0],
     portHandicap: [10, 20, 0, 0],
     portCpuLevel: [0, 0, 0, 0],
+    rngSeed: 0x12345678,
+    gameplaySettings: makeGameplaySettings({
+      hitstun: 1,
+      hitlag: 2,
+      zCancel: 3,
+      stopwatchItem: 4,
+    }),
+    stageSettings: makeStageSettings({
+      stageSelectLayout: 1,
+      yoshiIslandCloudAnims: 1,
+    }),
   },
   frames: [
     {
@@ -242,15 +325,34 @@ const FIXTURE: SerializableReplay = {
             stocksRemaining: 2,
             jumpsRemaining: 1,
             grounded: true,
-            hurtboxState: 0,
+            hurtboxState: 1,
             hitstunCounter: 0,
             actionFrameCounter: 5,
             comboHitCount: 3,
             comboDamage: 27,
+            scaleX: 1.0,
+            scaleY: 1.0,
+            characterSpecific: 0,
+            shieldHealth: 55,
+            specialHitStatus: 2,
+            knockbackResist: 140.0,
           },
         },
       },
-      items: [],
+      items: [
+        {
+          frame: 0,
+          objectAddress: 0x80123456,
+          linkId: 5,
+          kind: 0x02,
+          positionX: 12.5,
+          positionY: -3.25,
+          positionZ: 0.0,
+          scaleX: 5.0,
+          scaleY: 5.0,
+        },
+      ],
+      hazardFlags: 0x03,
     },
   ],
   matchEnd: { finalFrame: 0, endReason: "normal" },
@@ -258,31 +360,39 @@ const FIXTURE: SerializableReplay = {
 };
 
 describe("serializeReplay wire format", () => {
-  it("header matches docs/RMGR_SPEC.md byte-for-byte for a fully-known fixture", async () => {
+  it("header and event stream match docs/RMGR_SPEC.md (v6) byte-for-byte for a fully-known fixture", async () => {
     const actual = await serializeReplay(FIXTURE);
     expect(actual.byteLength).toBeGreaterThan(HEADER_SIZE);
 
     const header = actual.subarray(0, HEADER_SIZE);
-    expect(new TextDecoder("ascii").decode(header.subarray(0, 4))).toBe("RMGR");
-    expect(header[4]).toBe(5); // version
+    const view = new DataView(actual.buffer, actual.byteOffset, HEADER_SIZE);
+
+    expect(new TextDecoder("ascii").decode(header.subarray(0x00, 0x04))).toBe(
+      "RMGR",
+    );
+    expect(view.getUint8(0x04)).toBe(6); // version
+    expect(view.getUint16(0x05, true)).toBe(FIXTURE_FAMILY_VERSION); // familyVersion
+    expect(view.getUint8(0x07)).toBe(0); // reserved
     expect(
       new TextDecoder("ascii")
-        .decode(header.subarray(8, 8 + GAME_FAMILY_WIDTH))
+        .decode(header.subarray(0x08, 0x08 + GAME_FAMILY_WIDTH))
         .replace(/\0+$/, ""),
     ).toBe(SMASH_64_FAMILY);
     expect(
       new TextDecoder("utf-8")
-        .decode(header.subarray(24, 24 + GOOD_NAME_WIDTH))
+        .decode(header.subarray(0x18, 0x18 + GOOD_NAME_WIDTH))
         .replace(/\0+$/, ""),
     ).toBe(FIXTURE_GOOD_NAME);
-
-    const view = new DataView(actual.buffer, actual.byteOffset, HEADER_SIZE);
-    expect(view.getUint32(0x58, true)).toBe(FIXTURE_RECORDER_SCHEMA_VERSION);
-    expect(Number(view.getBigUint64(0x5c, true))).toBe(
+    expect(
+      new TextDecoder("utf-8")
+        .decode(header.subarray(0x58, 0x58 + CLIENT_NAME_WIDTH))
+        .replace(/\0+$/, ""),
+    ).toBe(FIXTURE_CLIENT_NAME);
+    expect(Number(view.getBigUint64(0x78, true))).toBe(
       FIXTURE_RECORDED_AT_EPOCH_MILLIS,
     );
-    const uncompressedLength = view.getUint32(0x64, true);
-    const compressedLength = view.getUint32(0x68, true);
+    const uncompressedLength = view.getUint32(0x80, true);
+    const compressedLength = view.getUint32(0x84, true);
     expect(compressedLength).toBe(actual.byteLength - HEADER_SIZE);
 
     const expectedEventBytes = buildExpectedEventBytes();
@@ -294,9 +404,31 @@ describe("serializeReplay wire format", () => {
     expect(decompressed).toEqual(expectedEventBytes);
   });
 
-  it("header is exactly HEADER_SIZE (108) bytes", async () => {
+  it("header is exactly HEADER_SIZE (136) bytes", async () => {
     const bytes = await serializeReplay(FIXTURE);
-    expect(HEADER_SIZE).toBe(108);
+    expect(HEADER_SIZE).toBe(136);
     expect(bytes.byteLength).toBeGreaterThan(HEADER_SIZE);
+  });
+
+  it("defaults familyVersion to 1 for smash64 and writes 0 for core-only files", async () => {
+    const { familyVersion: _omit, ...withoutFamilyVersion } = FIXTURE;
+    void _omit;
+    const smashBytes = await serializeReplay(withoutFamilyVersion);
+    const smashView = new DataView(
+      smashBytes.buffer,
+      smashBytes.byteOffset,
+      HEADER_SIZE,
+    );
+    expect(smashView.getUint16(0x05, true)).toBe(SMASH_64_FAMILY_VERSION);
+
+    const coreBytes = await serializeReplay(
+      makeCoreOnlyReplay({ familyVersion: 99 }),
+    );
+    const coreView = new DataView(
+      coreBytes.buffer,
+      coreBytes.byteOffset,
+      HEADER_SIZE,
+    );
+    expect(coreView.getUint16(0x05, true)).toBe(0);
   });
 });

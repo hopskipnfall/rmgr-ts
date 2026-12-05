@@ -1,17 +1,16 @@
 import { BinaryWriter } from "./binary.js";
 import { deflate } from "./compression.js";
 import {
+  CLIENT_NAME_WIDTH,
   EVENT_PAYLOAD_SIZES,
   EventCode,
   FORMAT_VERSION,
-  ITEM_UPDATE_SIZE_WITHOUT_SCALE,
-  MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS,
-  STATE_FRAME_SIZE_SCHEMA_1,
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
   MAGIC,
   PLAYER_NAME_WIDTH,
+  SMASH_64_FAMILY_VERSION,
   gameEndReasonToWire,
   handicapModeToWire,
   slotTypeToWire,
@@ -37,7 +36,7 @@ const CORE_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<readonly [EventCode, number]> =
     [EventCode.MatchEnd, EVENT_PAYLOAD_SIZES[EventCode.MatchEnd]],
   ];
 
-/** `smash64` family event codes/sizes - declared only when `gameFamily !== ""`. */
+/** `smash64` family v1 event codes/sizes - declared only when `gameFamily !== ""`. */
 const SMASH_64_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
   readonly [EventCode, number]
 > = [
@@ -51,20 +50,8 @@ const SMASH_64_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
   [EventCode.MatchResult, EVENT_PAYLOAD_SIZES[EventCode.MatchResult]],
 ];
 
-/**
- * Declares each event's size. `withItemScale`/`withStateExtras`: declare
- * ItemUpdate's/StateFrame's full (schema 2+) size, or their original
- * schema-1 size - see writeItemUpdate/writeStateFrame. `withRemixSettings`:
- * same idea for MatchSettings's schema-3 rngSeed/gameplaySettings/
- * stageSettings - see writeMatchSettings.
- */
-function writeEventPayloads(
-  w: BinaryWriter,
-  familyRecognized: boolean,
-  withItemScale: boolean,
-  withStateExtras: boolean,
-  withRemixSettings: boolean,
-): void {
+/** Declares each event's payload size (`docs/RMGR_SPEC.md` §5.0). */
+function writeEventPayloads(w: BinaryWriter, familyRecognized: boolean): void {
   const entries = familyRecognized
     ? [...CORE_EVENT_PAYLOADS_ENTRIES, ...SMASH_64_EVENT_PAYLOADS_ENTRIES]
     : CORE_EVENT_PAYLOADS_ENTRIES;
@@ -72,15 +59,7 @@ function writeEventPayloads(
   w.writeU8(entries.length);
   for (const [code, size] of entries) {
     w.writeU8(code);
-    if (code === EventCode.ItemUpdate && !withItemScale) {
-      w.writeU16(ITEM_UPDATE_SIZE_WITHOUT_SCALE);
-    } else if (code === EventCode.StateFrame && !withStateExtras) {
-      w.writeU16(STATE_FRAME_SIZE_SCHEMA_1);
-    } else if (code === EventCode.MatchSettings && !withRemixSettings) {
-      w.writeU16(MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS);
-    } else {
-      w.writeU16(size);
-    }
+    w.writeU16(size);
   }
 }
 
@@ -95,17 +74,12 @@ function writeMatchStart(w: BinaryWriter, matchStart: MatchStart): void {
 }
 
 /**
- * `withRemixSettings` must match what writeEventPayloads declared. A
- * replay whose settings carry no rngSeed/gameplaySettings/stageSettings
- * (every file from recorder schema 1/2) is written in the original 32-byte
- * layout, so re-saving an old file never invents them; `0` only fills a
- * gap if a schema-3 replay is somehow missing one of these fields.
+ * Writes the full 75-byte `MatchSettings` payload for `smash64` family v1
+ * (`docs/RMGR_SPEC.md` §3.2, §5.1). Any omitted optional fields (for example
+ * when re-saving a legacy v5 schema-1/2 replay, or a vanilla ROM with no
+ * Smash Remix toggles) are zero-filled per spec §3.2.
  */
-function writeMatchSettings(
-  w: BinaryWriter,
-  settings: MatchSettings,
-  withRemixSettings: boolean,
-): void {
+function writeMatchSettings(w: BinaryWriter, settings: MatchSettings): void {
   w.writeU8(EventCode.MatchSettings);
   w.writeU8(settings.stageId);
   w.writeU8(settings.gameType);
@@ -121,7 +95,6 @@ function writeMatchSettings(
   for (const v of settings.portTeam) w.writeU8(v);
   for (const v of settings.portHandicap) w.writeU8(v);
   for (const v of settings.portCpuLevel) w.writeU8(v);
-  if (!withRemixSettings) return;
 
   w.writeI32(settings.rngSeed ?? 0);
   const gp = settings.gameplaySettings;
@@ -181,11 +154,7 @@ function writeInputFrame(
   w.writeI8(input.stickY);
 }
 
-function writeStateFrame(
-  w: BinaryWriter,
-  state: StateFrame,
-  withExtras: boolean,
-): void {
+function writeStateFrame(w: BinaryWriter, state: StateFrame): void {
   w.writeU8(EventCode.StateFrame);
   w.writeI32(state.frame);
   w.writeU8(state.port);
@@ -205,29 +174,15 @@ function writeStateFrame(
   w.writeU32(state.actionFrameCounter);
   w.writeU32(state.comboHitCount);
   w.writeU32(state.comboDamage);
-  // Schema-2 trailing fields - only when writeEventPayloads declared them
-  // (see withStateExtras in serializeReplay).
-  if (withExtras) {
-    w.writeF32(state.scaleX ?? 1);
-    w.writeF32(state.scaleY ?? 1);
-    w.writeI32(state.characterSpecific ?? 0);
-    w.writeI32(state.shieldHealth ?? 0);
-    w.writeU8(state.specialHitStatus ?? 1);
-    w.writeF32(state.knockbackResist ?? 0);
-  }
+  w.writeF32(state.scaleX ?? 1);
+  w.writeF32(state.scaleY ?? 1);
+  w.writeI32(state.characterSpecific ?? 0);
+  w.writeI32(state.shieldHealth ?? 0);
+  w.writeU8(state.specialHitStatus ?? 1);
+  w.writeF32(state.knockbackResist ?? 0);
 }
 
-/**
- * `withScale` must match what writeEventPayloads declared. A replay whose
- * items carry no scale (every file from recorder schema 1) is written in the
- * original 25-byte layout, so re-saving an old file never invents scale
- * values; `1` only fills a gap if some items in a scaled replay lack it.
- */
-function writeItemUpdate(
-  w: BinaryWriter,
-  item: ItemUpdate,
-  withScale: boolean,
-): void {
+function writeItemUpdate(w: BinaryWriter, item: ItemUpdate): void {
   w.writeU8(EventCode.ItemUpdate);
   w.writeI32(item.frame);
   w.writeU32(item.objectAddress);
@@ -236,10 +191,8 @@ function writeItemUpdate(
   w.writeF32(item.positionX);
   w.writeF32(item.positionY);
   w.writeF32(item.positionZ);
-  if (withScale) {
-    w.writeF32(item.scaleX ?? 1);
-    w.writeF32(item.scaleY ?? 1);
-  }
+  w.writeF32(item.scaleX ?? 1);
+  w.writeF32(item.scaleY ?? 1);
 }
 
 function writeStageHazardUpdate(
@@ -266,17 +219,18 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
 }
 
 /**
- * Serializes a replay to a complete `.rmgr` file buffer in one pass. Async
- * because the event stream is zlib-compressed (docs/RMGR_SPEC.md §3.4) and
- * compression goes through the async Web Streams API - see
- * `compression.ts`.
+ * Serializes a replay to a complete format version 6 `.rmgr` file buffer in
+ * one pass. Async because the event stream is zlib-compressed
+ * (`docs/RMGR_SPEC.md` §3.4) and compression goes through the async Web
+ * Streams API - see `compression.ts`.
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
- * `matchResult` to write a full `smash64`-family file; omit all three (or
- * pass `gameFamily: ""`) to write a core-only (game-agnostic) file - in
- * that case `matchSettings`/`matchResult` must be omitted or `null`, and
- * every frame's `state`/`items`/`hazardFlags` are ignored (only `input` is
- * ever written).
+ * `matchResult` to write a full `smash64`-family file (defaulting
+ * `familyVersion` to `SMASH_64_FAMILY_VERSION`); omit all three (or pass
+ * `gameFamily: ""`) to write a core-only (game-agnostic) file - in that case
+ * `matchSettings`/`matchResult` must be omitted or `null`, `familyVersion` is
+ * written as `0`, and every frame's `state`/`items`/`hazardFlags` are ignored
+ * (only `input` is ever written).
  *
  * `replay.frames` does not need to be pre-sorted — this function sorts by
  * frame number before writing.
@@ -304,39 +258,10 @@ export async function serializeReplay(
 
   const eventStream = new BinaryWriter();
 
-  const withItemScale = replay.frames.some((frame) =>
-    (frame.items ?? []).some(
-      (item) => item.scaleX !== undefined && item.scaleY !== undefined,
-    ),
-  );
-  // A replay whose states carry none of the schema-2 fields (every file from
-  // recorder schema 1) keeps the original 50-byte StateFrame layout, so
-  // re-saving an old file never invents values.
-  const withStateExtras = replay.frames.some((frame) =>
-    Object.values(frame.ports).some(
-      (portData) =>
-        portData?.state?.scaleX !== undefined &&
-        portData.state.scaleY !== undefined &&
-        portData.state.characterSpecific !== undefined,
-    ),
-  );
-  // A replay whose settings carry none of the schema-3 fields (every file
-  // from recorder schema 1/2) keeps the original 32-byte MatchSettings
-  // layout, so re-saving an old file never invents values.
-  const withRemixSettings =
-    replay.matchSettings?.rngSeed !== undefined &&
-    replay.matchSettings.gameplaySettings !== undefined &&
-    replay.matchSettings.stageSettings !== undefined;
-  writeEventPayloads(
-    eventStream,
-    familyRecognized,
-    withItemScale,
-    withStateExtras,
-    withRemixSettings,
-  );
+  writeEventPayloads(eventStream, familyRecognized);
   writeMatchStart(eventStream, replay.matchStart);
   if (familyRecognized && replay.matchSettings) {
-    writeMatchSettings(eventStream, replay.matchSettings, withRemixSettings);
+    writeMatchSettings(eventStream, replay.matchSettings);
   }
 
   const sortedFrames = [...replay.frames].sort((a, b) => a.frame - b.frame);
@@ -348,12 +273,12 @@ export async function serializeReplay(
       }
       writeInputFrame(eventStream, frame.frame, port, portData.input);
       if (familyRecognized && portData.state) {
-        writeStateFrame(eventStream, portData.state, withStateExtras);
+        writeStateFrame(eventStream, portData.state);
       }
     }
     if (familyRecognized) {
       for (const item of frame.items ?? []) {
-        writeItemUpdate(eventStream, item, withItemScale);
+        writeItemUpdate(eventStream, item);
       }
       if (frame.hazardFlags) {
         writeStageHazardUpdate(eventStream, frame.frame, frame.hazardFlags);
@@ -372,10 +297,13 @@ export async function serializeReplay(
   const header = new BinaryWriter();
   header.writeBytes(new TextEncoder().encode(MAGIC));
   header.writeU8(FORMAT_VERSION);
-  header.writeBytes(new Uint8Array(3)); // reserved
+  header.writeU16(
+    familyRecognized ? (replay.familyVersion ?? SMASH_64_FAMILY_VERSION) : 0,
+  );
+  header.writeU8(0); // reserved
   header.writeFixedString(gameFamily, GAME_FAMILY_WIDTH);
   header.writeFixedString(replay.goodName, GOOD_NAME_WIDTH);
-  header.writeU32(familyRecognized ? (replay.recorderSchemaVersion ?? 0) : 0);
+  header.writeFixedString(replay.clientName ?? "", CLIENT_NAME_WIDTH);
   header.writeU64(replay.recordedAtEpochMillis);
   header.writeU32(eventBytes.byteLength);
   header.writeU32(compressed.byteLength);

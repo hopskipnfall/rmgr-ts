@@ -1,4 +1,4 @@
-import { SMASH_64_FAMILY } from "../src/constants.js";
+import { SMASH_64_FAMILY, SMASH_64_FAMILY_VERSION } from "../src/constants.js";
 import type {
   Frame,
   ItemUpdate,
@@ -7,8 +7,65 @@ import type {
   MatchSettings,
   MatchStart,
   PortIndex,
+  RemixGameplaySettings,
+  RemixStageSettings,
   SerializableReplay,
 } from "../src/types.js";
+
+export function makeGameplaySettings(
+  overrides: Partial<RemixGameplaySettings> = {},
+): RemixGameplaySettings {
+  return {
+    hitstun: 0,
+    hitlag: 0,
+    di: 0,
+    japaneseSounds: 0,
+    japaneseStunSleep: 0,
+    momentumSlide: 0,
+    shieldStun: 0,
+    zCancel: 0,
+    punishFailedZCancel: 0,
+    improvedAI: 0,
+    tripping: 0,
+    rage: 0,
+    footstoolJumping: 0,
+    airDodging: 0,
+    jabLocking: 0,
+    edgeCJumping: 0,
+    perfectShielding: 0,
+    parrying: 0,
+    spotDodging: 0,
+    fastFallAerials: 0,
+    ledgeTrumping: 0,
+    wallTeching: 0,
+    chargeSmashes: 0,
+    itemContainers: 0,
+    gameSpeed: 0,
+    specialZoom: 0,
+    blastzoneWarp: 0,
+    singleButtonMode: 0,
+    allItemsRDropAerial: 0,
+    moveStaling: 0,
+    stopwatchItem: 0,
+    ...overrides,
+  };
+}
+
+export function makeStageSettings(
+  overrides: Partial<RemixStageSettings> = {},
+): RemixStageSettings {
+  return {
+    stageSelectLayout: 0,
+    hazardMode: 0,
+    whispyMode: 0,
+    saffronPokemonRate: 0,
+    pokemonAnnouncer: 0,
+    dragonKingHUD: 0,
+    cameraMode: 0,
+    yoshiIslandCloudAnims: 0,
+    ...overrides,
+  };
+}
 
 export function makeMatchStart(
   overrides: Partial<MatchStart> = {},
@@ -38,6 +95,9 @@ export function makeMatchSettings(
     portTeam: [0, 0, 0, 0],
     portHandicap: [0, 0, 0, 0],
     portCpuLevel: [0, 0, 0, 0],
+    rngSeed: 0,
+    gameplaySettings: makeGameplaySettings(),
+    stageSettings: makeStageSettings(),
     ...overrides,
   };
 }
@@ -53,6 +113,8 @@ export function makeItemUpdate(
     positionX: 0,
     positionY: 0,
     positionZ: 0,
+    scaleX: 1,
+    scaleY: 1,
     ...overrides,
   };
 }
@@ -84,11 +146,17 @@ export function makeFrame(
               stocksRemaining: 2,
               jumpsRemaining: 0,
               grounded: true,
-              hurtboxState: 0,
+              hurtboxState: 1,
               hitstunCounter: 0,
               actionFrameCounter: frameNumber,
               comboHitCount: 0,
               comboDamage: 0,
+              scaleX: 1,
+              scaleY: 1,
+              characterSpecific: 0,
+              shieldHealth: 0,
+              specialHitStatus: 1,
+              knockbackResist: 0,
             },
           }
         : {}),
@@ -124,8 +192,9 @@ export function makeReplay(
 ): SerializableReplay {
   return {
     gameFamily: SMASH_64_FAMILY,
+    familyVersion: SMASH_64_FAMILY_VERSION,
     goodName: "SmashRemix2.0.1",
-    recorderSchemaVersion: 1,
+    clientName: "RMG-K v0.9.16",
     recordedAtEpochMillis: 1_766_000_000_000,
     matchStart: makeMatchStart(),
     matchSettings: makeMatchSettings(),
@@ -142,6 +211,7 @@ export function makeCoreOnlyReplay(
 ): SerializableReplay {
   return {
     goodName: "SomeOtherGame",
+    clientName: "RMG-K v0.9.16",
     recordedAtEpochMillis: 1_766_000_000_000,
     matchStart: makeMatchStart(),
     frames: [

@@ -1,16 +1,18 @@
 import { BinaryReader } from "./binary.js";
 import { inflate } from "./compression.js";
 import {
+  CLIENT_NAME_WIDTH,
   EventCode,
   FORMAT_VERSION,
-  ITEM_UPDATE_SIZE_WITHOUT_SCALE,
-  MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS,
-  STATE_FRAME_SIZE_SCHEMA_1,
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
-  HEADER_SIZE,
+  ITEM_UPDATE_SIZE_WITHOUT_SCALE,
   MAGIC,
+  MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS,
+  MIN_READABLE_FORMAT_VERSION,
   PLAYER_NAME_WIDTH,
+  SMASH_64_FAMILY,
+  STATE_FRAME_SIZE_SCHEMA_1,
   gameEndReasonFromWire,
   handicapModeFromWire,
   slotTypeFromWire,
@@ -53,26 +55,54 @@ function parseHeader(reader: BinaryReader): ReplayHeader {
     );
   }
   const version = reader.readU8();
-  if (version !== FORMAT_VERSION) {
+  if (version < MIN_READABLE_FORMAT_VERSION || version > FORMAT_VERSION) {
     throw new ReplayParseError(
-      `unsupported format version ${version} - this package only reads version ` +
-        `${FORMAT_VERSION}. There is no migration path from earlier versions; ` +
+      `unsupported format version ${version} - this package reads versions ` +
+        `${MIN_READABLE_FORMAT_VERSION}-${FORMAT_VERSION}. There is no migration path from earlier versions; ` +
         `re-record, or convert with a dedicated migration tool if one exists.`,
     );
   }
-  reader.skip(3); // reserved
+
+  if (version === 5) {
+    // Legacy v5 108-byte header: 3 reserved bytes, no familyVersion or
+    // clientName, and a u32 recorderSchemaVersion at offset 0x58.
+    reader.skip(3); // reserved
+    const gameFamily = reader.readFixedString(GAME_FAMILY_WIDTH);
+    const goodName = reader.readFixedUtf8String(GOOD_NAME_WIDTH);
+    const recorderSchemaVersion = reader.readU32();
+    const recordedAtEpochMillis = reader.readU64();
+    const uncompressedLength = reader.readU32();
+    const compressedLength = reader.readU32();
+
+    return {
+      version,
+      familyVersion: 0,
+      gameFamily,
+      goodName,
+      clientName: "",
+      recorderSchemaVersion,
+      recordedAtEpochMillis,
+      uncompressedLength,
+      compressedLength,
+    };
+  }
+
+  // Format v6 136-byte header (`docs/RMGR_SPEC.md` §3.1).
+  const familyVersion = reader.readU16();
+  reader.skip(1); // reserved
   const gameFamily = reader.readFixedString(GAME_FAMILY_WIDTH);
   const goodName = reader.readFixedUtf8String(GOOD_NAME_WIDTH);
-  const recorderSchemaVersion = reader.readU32();
+  const clientName = reader.readFixedUtf8String(CLIENT_NAME_WIDTH);
   const recordedAtEpochMillis = reader.readU64();
   const uncompressedLength = reader.readU32();
   const compressedLength = reader.readU32();
 
   return {
     version,
+    familyVersion,
     gameFamily,
     goodName,
-    recorderSchemaVersion,
+    clientName,
     recordedAtEpochMillis,
     uncompressedLength,
     compressedLength,
@@ -361,30 +391,38 @@ function requireDeclaredSize(
 }
 
 /**
- * Parses a complete `.rmgr` file from a byte buffer. Async because the
- * event stream is zlib-compressed (docs/RMGR_SPEC.md §3.4) and
- * decompression goes through the async Web Streams API - see
- * `compression.ts`.
+ * Parses a complete `.rmgr` file from a byte buffer (supports format versions
+ * 5 and 6). Async because the event stream is zlib-compressed
+ * (`docs/RMGR_SPEC.md` §3.4) and decompression goes through the async Web
+ * Streams API - see `compression.ts`.
  *
- * Unlike earlier format versions, a valid v5 file is always the complete
- * output of a match that reached `MatchEnd` - the writer buffers the whole
- * match in memory and only writes anything once, at match end (see
- * `docs/RMGR_SPEC.md` §2). There is no "truncated recording" case to
- * tolerate here; a file that doesn't parse cleanly is corrupt, not a crash
- * artifact.
+ * A valid v5/v6 file is always the complete output of a match that reached
+ * `MatchEnd` - the writer buffers the whole match in memory and only writes
+ * anything once, at match end (see `docs/RMGR_SPEC.md` §2). There is no
+ * "truncated recording" case to tolerate here; a file that doesn't parse
+ * cleanly is corrupt, not a crash artifact.
  *
- * @throws {ReplayParseError} if the magic bytes or version are wrong, an
- *   unrecognized event code has no declared size to skip by, a `MatchStart`
- *   is missing, or an `InputFrame`/`StateFrame` pair for some frame+port is
- *   incomplete.
+ * @throws {ReplayParseError} if the magic bytes or version are wrong, the
+ *   compressed stream is truncated, an unrecognized event code has no declared
+ *   size to skip by, a `MatchStart`/`MatchEnd` is missing, or an
+ *   `InputFrame`/`StateFrame` pair for some frame+port is incomplete.
  */
 export async function parseReplay(data: Uint8Array): Promise<Replay> {
-  const headerReader = new BinaryReader(data.subarray(0, HEADER_SIZE));
+  const headerReader = new BinaryReader(data);
   const header = parseHeader(headerReader);
+  // 108 bytes for v5, 136 bytes for v6.
+  const headerSize = headerReader.position;
+
+  if (data.byteLength < headerSize + header.compressedLength) {
+    throw new ReplayParseError(
+      `file is truncated: header declares compressedLength ${header.compressedLength} ` +
+        `after ${headerSize}-byte header, but only ${data.byteLength - headerSize} bytes remain`,
+    );
+  }
 
   const compressed = data.subarray(
-    HEADER_SIZE,
-    HEADER_SIZE + header.compressedLength,
+    headerSize,
+    headerSize + header.compressedLength,
   );
   const eventBytes =
     header.compressedLength === 0
@@ -397,7 +435,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     );
   }
 
-  const familyRecognized = header.gameFamily !== "";
+  const isSmash64 = header.gameFamily === SMASH_64_FAMILY;
 
   const reader = new BinaryReader(eventBytes);
 
@@ -435,6 +473,16 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     return entry;
   };
 
+  const skipUnknownEvent = (code: number): void => {
+    const size = declaredSizes.get(code);
+    if (size === undefined) {
+      throw new ReplayParseError(
+        `unrecognized event code 0x${code.toString(16)} with no declared size in EventPayloads`,
+      );
+    }
+    reader.skip(size);
+  };
+
   while (reader.hasMore()) {
     const code = reader.readU8();
     switch (code) {
@@ -449,17 +497,6 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
           parseMatchStart,
         );
         break;
-      case EventCode.MatchSettings: {
-        const matchSettingsSize = requireDeclaredSize(
-          declaredSizes,
-          EventCode.MatchSettings,
-          "MatchSettings",
-        );
-        matchSettings = readKnownPayload(reader, matchSettingsSize, (r) =>
-          parseMatchSettings(r, matchSettingsSize),
-        );
-        break;
-      }
       case EventCode.InputFrame: {
         const input = readKnownPayload(
           reader,
@@ -473,7 +510,33 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
         entryFor(input.frame, input.port).input = input;
         break;
       }
+      case EventCode.MatchEnd:
+        matchEnd = readKnownPayload(
+          reader,
+          requireDeclaredSize(declaredSizes, EventCode.MatchEnd, "MatchEnd"),
+          parseMatchEnd,
+        );
+        break;
+      case EventCode.MatchSettings: {
+        if (!isSmash64) {
+          skipUnknownEvent(code);
+          break;
+        }
+        const matchSettingsSize = requireDeclaredSize(
+          declaredSizes,
+          EventCode.MatchSettings,
+          "MatchSettings",
+        );
+        matchSettings = readKnownPayload(reader, matchSettingsSize, (r) =>
+          parseMatchSettings(r, matchSettingsSize),
+        );
+        break;
+      }
       case EventCode.StateFrame: {
+        if (!isSmash64) {
+          skipUnknownEvent(code);
+          break;
+        }
         const stateFrameSize = requireDeclaredSize(
           declaredSizes,
           EventCode.StateFrame,
@@ -485,14 +548,11 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
         entryFor(state.frame, state.port).state = state;
         break;
       }
-      case EventCode.MatchEnd:
-        matchEnd = readKnownPayload(
-          reader,
-          requireDeclaredSize(declaredSizes, EventCode.MatchEnd, "MatchEnd"),
-          parseMatchEnd,
-        );
-        break;
       case EventCode.MatchResult:
+        if (!isSmash64) {
+          skipUnknownEvent(code);
+          break;
+        }
         matchResult = readKnownPayload(
           reader,
           requireDeclaredSize(
@@ -504,6 +564,10 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
         );
         break;
       case EventCode.ItemUpdate: {
+        if (!isSmash64) {
+          skipUnknownEvent(code);
+          break;
+        }
         const itemUpdateSize = requireDeclaredSize(
           declaredSizes,
           EventCode.ItemUpdate,
@@ -521,6 +585,10 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
         break;
       }
       case EventCode.StageHazardUpdate: {
+        if (!isSmash64) {
+          skipUnknownEvent(code);
+          break;
+        }
         const hazard = readKnownPayload(
           reader,
           requireDeclaredSize(
@@ -533,16 +601,9 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
         hazardFlagsByFrame.set(hazard.frame, hazard.hazardFlags);
         break;
       }
-      default: {
-        const size = declaredSizes.get(code);
-        if (size === undefined) {
-          throw new ReplayParseError(
-            `unrecognized event code 0x${code.toString(16)} with no declared size in EventPayloads`,
-          );
-        }
-        reader.skip(size);
+      default:
+        skipUnknownEvent(code);
         break;
-      }
     }
   }
 
@@ -552,12 +613,12 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   if (!matchEnd) {
     throw new ReplayParseError("file has no MatchEnd event");
   }
-  if (familyRecognized && !matchSettings) {
+  if (isSmash64 && !matchSettings) {
     throw new ReplayParseError(
       "file declares a recognized gameFamily but has no MatchSettings event",
     );
   }
-  if (familyRecognized && !matchResult) {
+  if (isSmash64 && !matchResult) {
     throw new ReplayParseError(
       "file declares a recognized gameFamily but has no MatchResult event",
     );

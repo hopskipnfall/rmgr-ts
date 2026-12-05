@@ -85,9 +85,17 @@ async function inspectFile(path: string): Promise<void> {
 
   const durationSeconds = replay.frames.length / 60; // NTSC
 
+  const familyInfo = replay.header.gameFamily
+    ? replay.header.version >= 6
+      ? `${replay.header.gameFamily} v${replay.header.familyVersion}`
+      : `${replay.header.gameFamily} (v5 schema ${replay.header.recorderSchemaVersion ?? 0})`
+    : "(unrecognized)";
   console.log(`\n=== ${path} ===`);
   console.log(
-    `Format version: ${replay.header.version} | Game family: ${replay.header.gameFamily || "(unrecognized)"}`,
+    `Format version: ${replay.header.version} | Game family: ${familyInfo}` +
+      (replay.header.clientName
+        ? ` | Client: ${replay.header.clientName}`
+        : ""),
   );
   console.log(
     `Frames recorded: ${replay.frames.length} (~${durationSeconds.toFixed(1)}s @ 60fps)`,

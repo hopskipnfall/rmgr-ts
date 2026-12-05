@@ -4,16 +4,18 @@ import { serializeReplay } from "../src/serialize.js";
 import {
   makeCoreOnlyReplay,
   makeFrame,
+  makeGameplaySettings,
   makeItemUpdate,
   makeMatchEnd,
   makeMatchResult,
   makeMatchSettings,
   makeMatchStart,
   makeReplay,
+  makeStageSettings,
 } from "./fixtures.js";
 
 describe("serializeReplay -> parseReplay round trip", () => {
-  it("preserves matchStart, matchSettings, frames, matchEnd, matchResult exactly for a typical match", async () => {
+  it("preserves matchStart, matchSettings, frames, matchEnd, matchResult and v6 header exactly for a typical match", async () => {
     const input = makeReplay();
     const bytes = await serializeReplay(input);
     const parsed = await parseReplay(bytes);
@@ -23,12 +25,12 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.frames).toEqual(input.frames);
     expect(parsed.matchEnd).toEqual(input.matchEnd);
     expect(parsed.matchResult).toEqual(input.matchResult);
-    expect(parsed.header.version).toBe(5);
+    expect(parsed.header.version).toBe(6);
+    expect(parsed.header.familyVersion).toBe(input.familyVersion);
     expect(parsed.header.gameFamily).toBe(input.gameFamily);
     expect(parsed.header.goodName).toBe(input.goodName);
-    expect(parsed.header.recorderSchemaVersion).toBe(
-      input.recorderSchemaVersion,
-    );
+    expect(parsed.header.clientName).toBe(input.clientName);
+    expect(parsed.header).not.toHaveProperty("recorderSchemaVersion");
     expect(parsed.header.recordedAtEpochMillis).toBe(
       input.recordedAtEpochMillis,
     );
@@ -36,11 +38,28 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.header.compressedLength).toBeGreaterThan(0);
   });
 
+  it("round-trips UTF-8 and exact-32-byte clientName values", async () => {
+    const client32 = "RMG-K vdev-2310-a1b2c3d4e5f67890";
+    expect(client32).toHaveLength(32);
+    const parsedExact = await parseReplay(
+      await serializeReplay(makeReplay({ clientName: client32 })),
+    );
+    expect(parsedExact.header.clientName).toBe(client32);
+
+    const parsedUtf8 = await parseReplay(
+      await serializeReplay(makeReplay({ clientName: "RMG-K 日本版" })),
+    );
+    expect(parsedUtf8.header.clientName).toBe("RMG-K 日本版");
+  });
+
   it("round-trips a core-only (unrecognized game) file with only InputFrame data", async () => {
     const input = makeCoreOnlyReplay();
     const parsed = await parseReplay(await serializeReplay(input));
 
+    expect(parsed.header.version).toBe(6);
+    expect(parsed.header.familyVersion).toBe(0);
     expect(parsed.header.gameFamily).toBe("");
+    expect(parsed.header.clientName).toBe(input.clientName);
     expect(parsed.matchSettings).toBeNull();
     expect(parsed.matchResult).toBeNull();
     expect(parsed.matchStart).toEqual(input.matchStart);
@@ -118,7 +137,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.frames[1]?.items).toEqual([]);
   });
 
-  it("round-trips ItemUpdate render scale (recorder schema 2+)", async () => {
+  it("round-trips ItemUpdate render scale", async () => {
     const items0 = [
       makeItemUpdate({
         frame: 0,
@@ -136,21 +155,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.frames[0]?.items?.[0]?.scaleY).toBeCloseTo(700 / 30, 4);
   });
 
-  it("keeps replays without item scale in the original 25-byte ItemUpdate layout, parsed with no scale", async () => {
-    // Every file from recorder schema 1: re-saving one must not invent scale
-    // values, and parsing it must leave scaleX/scaleY absent.
-    const items0 = [makeItemUpdate({ frame: 0, kind: 0x02 })];
-    const input = makeReplay({
-      frames: [makeFrame(0, [0, 1], items0), makeFrame(1, [0, 1])],
-    });
-    const parsed = await parseReplay(await serializeReplay(input));
-
-    expect(parsed.frames[0]?.items).toEqual(items0);
-    expect(parsed.frames[0]?.items?.[0]).not.toHaveProperty("scaleX");
-    expect(parsed.frames[0]?.items?.[0]).not.toHaveProperty("scaleY");
-  });
-
-  it("round-trips StateFrame scale and characterSpecific (recorder schema 2+)", async () => {
+  it("round-trips StateFrame scale, characterSpecific, shieldHealth, specialHitStatus, and knockbackResist", async () => {
     const base = makeReplay();
     const input = {
       ...base,
@@ -188,63 +193,20 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(state?.knockbackResist).toBeCloseTo(140, 5);
   });
 
-  it("keeps replays without schema-2 state fields in the original 50-byte StateFrame layout, parsed without them", async () => {
-    const input = makeReplay();
-    const parsed = await parseReplay(await serializeReplay(input));
-    const state = parsed.frames[0]?.ports[0]?.state;
-
-    expect(state).toEqual(input.frames[0]?.ports[0]?.state);
-    expect(state).not.toHaveProperty("scaleX");
-    expect(state).not.toHaveProperty("characterSpecific");
-  });
-
-  it("round-trips MatchSettings rngSeed/gameplaySettings/stageSettings (recorder schema 3+)", async () => {
+  it("round-trips MatchSettings rngSeed/gameplaySettings/stageSettings", async () => {
     const input = makeReplay({
       matchSettings: makeMatchSettings({
         rngSeed: -123456789,
-        gameplaySettings: {
+        gameplaySettings: makeGameplaySettings({
           hitstun: 1, // Melee
           hitlag: 2, // Melee
-          di: 0,
-          japaneseSounds: 0,
-          japaneseStunSleep: 0,
-          momentumSlide: 0,
-          shieldStun: 0,
           zCancel: 3, // Auto
-          punishFailedZCancel: 0,
-          improvedAI: 0,
-          tripping: 0,
           rage: 1, // Ultimate
-          footstoolJumping: 0,
-          airDodging: 0,
-          jabLocking: 0,
-          edgeCJumping: 0,
-          perfectShielding: 0,
-          parrying: 0,
-          spotDodging: 0,
-          fastFallAerials: 0,
-          ledgeTrumping: 0,
-          wallTeching: 0,
-          chargeSmashes: 0,
-          itemContainers: 0,
-          gameSpeed: 0,
-          specialZoom: 0,
-          blastzoneWarp: 0,
-          singleButtonMode: 0,
-          allItemsRDropAerial: 0,
-          moveStaling: 0,
-          stopwatchItem: 0,
-        },
-        stageSettings: {
-          stageSelectLayout: 0,
+        }),
+        stageSettings: makeStageSettings({
           hazardMode: 1, // Hazards Off
-          whispyMode: 0,
-          saffronPokemonRate: 0,
-          pokemonAnnouncer: 0,
-          dragonKingHUD: 0,
-          cameraMode: 0,
           yoshiIslandCloudAnims: 1,
-        },
+        }),
       }),
     });
     const parsed = await parseReplay(await serializeReplay(input));
@@ -258,14 +220,65 @@ describe("serializeReplay -> parseReplay round trip", () => {
     );
   });
 
-  it("keeps replays without schema-3 settings in the original 32-byte MatchSettings layout, parsed without them", async () => {
-    const input = makeReplay();
-    const parsed = await parseReplay(await serializeReplay(input));
+  it("fills omitted optional smash64 fields with defaults when writing v6", async () => {
+    const minimalSettings = makeMatchSettings();
+    const {
+      rngSeed: _r,
+      gameplaySettings: _g,
+      stageSettings: _s,
+      ...baseSettings
+    } = minimalSettings;
+    void _r;
+    void _g;
+    void _s;
+    const baseFrame = makeFrame(0, [0]);
+    const {
+      scaleX: _sx,
+      scaleY: _sy,
+      characterSpecific: _cs,
+      shieldHealth: _sh,
+      specialHitStatus: _shs,
+      knockbackResist: _kr,
+      ...baseState
+    } = baseFrame.ports[0]!.state!;
+    void _sx;
+    void _sy;
+    void _cs;
+    void _sh;
+    void _shs;
+    void _kr;
+    const { scaleX: _isx, scaleY: _isy, ...baseItem } = makeItemUpdate();
+    void _isx;
+    void _isy;
 
-    expect(parsed.matchSettings).toEqual(input.matchSettings);
-    expect(parsed.matchSettings).not.toHaveProperty("rngSeed");
-    expect(parsed.matchSettings).not.toHaveProperty("gameplaySettings");
-    expect(parsed.matchSettings).not.toHaveProperty("stageSettings");
+    const parsed = await parseReplay(
+      await serializeReplay(
+        makeReplay({
+          matchSettings: baseSettings,
+          frames: [
+            {
+              frame: 0,
+              ports: {
+                0: { input: baseFrame.ports[0]!.input, state: baseState },
+              },
+              items: [baseItem],
+            },
+          ],
+          matchEnd: makeMatchEnd({ finalFrame: 0 }),
+        }),
+      ),
+    );
+
+    expect(parsed.matchSettings?.rngSeed).toBe(0);
+    expect(parsed.matchSettings?.gameplaySettings).toEqual(
+      makeGameplaySettings(),
+    );
+    expect(parsed.matchSettings?.stageSettings).toEqual(makeStageSettings());
+    expect(parsed.frames[0]?.ports[0]?.state?.scaleX).toBe(1);
+    expect(parsed.frames[0]?.ports[0]?.state?.scaleY).toBe(1);
+    expect(parsed.frames[0]?.ports[0]?.state?.specialHitStatus).toBe(1);
+    expect(parsed.frames[0]?.items?.[0]?.scaleX).toBe(1);
+    expect(parsed.frames[0]?.items?.[0]?.scaleY).toBe(1);
   });
 
   it("round-trips StageHazardUpdate.hazardFlags, omitting the event on frames where it's 0", async () => {

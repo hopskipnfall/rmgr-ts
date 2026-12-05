@@ -1,15 +1,11 @@
 /**
- * Types for the RMG-K `.rmgr` replay file format, format version 5.
+ * Types for the RMG-K `.rmgr` replay file format, format version 6 (with
+ * backwards-compatible reading of version 5 files).
  *
  * These mirror the on-disk layout described in `docs/RMGR_SPEC.md` (in the
  * RMG-K repository) field-for-field. If you're changing a shape here, check
  * whether the spec (and the C++ writer in `Source/RMG-Core/Replay.cpp`)
  * needs to change too.
- *
- * Version 5 is a ground-up, breaking rewrite - see that spec's own status
- * note. There is no migration path from anything this package's earlier
- * versions read/wrote; this file no longer has any v4-and-earlier shapes to
- * carry forward.
  */
 
 /** N64 controller port, 0-indexed. */
@@ -70,34 +66,36 @@ export interface MatchSettings {
   /** Meaningless for a `"human"` port. */
   readonly portCpuLevel: readonly [number, number, number, number];
   /**
-   * Recorder schema 3+ (absent for schema 1/2 files, whose `MatchSettings`
-   * is 32 bytes and ends after `portCpuLevel`). `sSYUtilsRandomSeed`
-   * (vanilla SSB64 code, unmodified by Remix) captured once at match
-   * start. Paired with this match's recorded `InputFrame` events, it's
-   * sufficient to reproduce this match's RNG-dependent outcomes (item
-   * spawn rolls, move variance, Whispy Woods' wind timing, ...) when
-   * replaying from inputs - see `docs/RMGR_SPEC.md` §5.1.
+   * Always present in format v6 (`smash64` family v1); absent only for legacy
+   * v5 recorder schema 1/2 files whose `MatchSettings` is 32 bytes and ends
+   * after `portCpuLevel`. `sSYUtilsRandomSeed` (vanilla SSB64 code, unmodified
+   * by Remix) captured once at match start. Paired with this match's recorded
+   * `InputFrame` events, it's sufficient to reproduce this match's
+   * RNG-dependent outcomes (item spawn rolls, move variance, Whispy Woods'
+   * wind timing, ...) when replaying from inputs - see `docs/RMGR_SPEC.md`
+   * §5.1.
    */
   readonly rngSeed?: number;
   /**
    * Remix's `Toggles.asm` menu-configured mutators - match properties
    * captured once alongside the rest of `MatchSettings`, not per-frame
-   * data. Recorder schema 3+ (absent for schema 1/2 files). Every value
-   * is a raw enum/flag number - see `RemixGameplaySettingValue`/
-   * `RemixStageSettingValue` and `getRemixSettingValueName()` in
+   * data. Always present in format v6 (`smash64` family v1, zero-filled for
+   * non-Remix ROMs); absent only for legacy v5 schema 1/2 files. Every value
+   * is a raw enum/flag number - see `getRemixSettingValueName()` in
    * `lookups.ts` for what each value means, and `docs/RMGR_SPEC.md`
    * §5.1.1/§5.1.2 for the source tables.
    */
   readonly gameplaySettings?: RemixGameplaySettings;
-  /** See `gameplaySettings`. Recorder schema 3+ (absent for schema 1/2 files). */
+  /** See `gameplaySettings`. Always present in format v6 (`smash64` family v1); absent only for legacy v5 schema 1/2 files. */
   readonly stageSettings?: RemixStageSettings;
 }
 
 /**
  * The 31 Gameplay Settings from Remix's `Toggles.asm` - `MatchSettings`
- * recorder schema 3+. Field order matches the wire layout
- * (`docs/RMGR_SPEC.md` §5.1); every value is a raw enum/flag number - see
- * `getRemixSettingValueName()` in `lookups.ts` for what each value means.
+ * (`smash64` family v1; legacy v5 recorder schema 3+). Field order matches the
+ * wire layout (`docs/RMGR_SPEC.md` §5.1); every value is a raw enum/flag
+ * number - see `getRemixSettingValueName()` in `lookups.ts` for what each
+ * value means.
  */
 export interface RemixGameplaySettings {
   readonly hitstun: number;
@@ -135,7 +133,8 @@ export interface RemixGameplaySettings {
 
 /**
  * The 8 (core) Stage Settings from Remix's `Toggles.asm` - `MatchSettings`
- * recorder schema 3+. See `RemixGameplaySettings`'s doc comment.
+ * (`smash64` family v1; legacy v5 recorder schema 3+). See
+ * `RemixGameplaySettings`'s doc comment.
  */
 export interface RemixStageSettings {
   readonly stageSelectLayout: number;
@@ -209,33 +208,37 @@ export interface StateFrame {
   /** Running damage dealt within the same chain as `comboHitCount`; zeroes at the same instant. */
   readonly comboDamage: number;
   /**
-   * The fighter's render scale (root joint scale x/y) - recorder schema 2+;
-   * absent for files whose `StateFrame` is the original 50-byte layout. `1.0`
-   * x Remix's Giant/Tiny setting normally, `0` if the recorder couldn't read
-   * it. Remix also derives the ECB and ledge-grab reach from this size, and
-   * Kirby's aerial up-B can leave it stuck above 1.0 until he respawns.
+   * The fighter's render scale (root joint scale x/y) - always present in
+   * format v6 (`smash64` family v1); absent only for legacy v5 schema-1 files
+   * whose `StateFrame` is 50 bytes. `1.0` x Remix's Giant/Tiny setting
+   * normally, `0` if the recorder couldn't read it. Remix also derives the
+   * ECB and ledge-grab reach from this size, and Kirby's aerial up-B can
+   * leave it stuck above 1.0 until he respawns.
    */
   readonly scaleX?: number;
   readonly scaleY?: number;
   /**
-   * Per-character hidden state - recorder schema 2+ (docs/RMGR_SPEC.md §5.2).
-   * Samus: stored Charge Shot level 0-7. DK: stored Giant Punch charge
-   * 0-10. Kirby: copied fighter's character ID, `8` (Kirby) = none. Not
-   * meaningful for other characters.
+   * Per-character hidden state (`docs/RMGR_SPEC.md` §5.2) - always present in
+   * format v6 (`smash64` family v1); absent only for legacy v5 schema-1 files.
+   * Samus: stored Charge Shot level 0-7. DK: stored Giant Punch charge 0-10.
+   * Kirby: copied fighter's character ID, `8` (Kirby) = none. Not meaningful
+   * for other characters.
    */
   readonly characterSpecific?: number;
-  /** Shield health - recorder schema 2+. */
+  /** Shield health - always present in format v6 (`smash64` family v1); absent only for legacy v5 schema-1 files. */
   readonly shieldHealth?: number;
   /**
-   * Hit status (values as `hurtboxState`) from the timed counters - recorder
-   * schema 2+. `2` during respawn invincibility, `3` during wall-bounce or
-   * while trapped in Yoshi's egg.
+   * Hit status (values as `hurtboxState`) from the timed counters - always
+   * present in format v6 (`smash64` family v1); absent only for legacy v5
+   * schema-1 files. `2` during respawn invincibility, `3` during wall-bounce
+   * or while trapped in Yoshi's egg.
    */
   readonly specialHitStatus?: number;
   /**
    * Temporary knockback armor (knockback units subtracted from incoming
-   * knockback) - recorder schema 2+. Nonzero only during Yoshi's double jump
-   * among the original 12; `0` = none.
+   * knockback) - always present in format v6 (`smash64` family v1); absent
+   * only for legacy v5 schema-1 files. Nonzero only during Yoshi's double
+   * jump among the original 12; `0` = none.
    */
   readonly knockbackResist?: number;
 }
@@ -276,10 +279,11 @@ export interface ItemUpdate {
   readonly positionY: number;
   readonly positionZ: number;
   /**
-   * The object's render scale (its DObj's scale x/y) - recorder schema 2+.
-   * Absent for files whose `ItemUpdate` is the original 25-byte layout
-   * (recorder schema 1). Constant for most objects; Samus's Charge Shot grows
-   * with charge, `gfx_size / 30` per charge level (docs/RMGR_SPEC.md §5.3).
+   * The object's render scale (its DObj's scale x/y) - always present in
+   * format v6 (`smash64` family v1); absent only for legacy v5 schema-1 files
+   * whose `ItemUpdate` is 25 bytes. Constant for most objects; Samus's Charge
+   * Shot grows with charge, `gfx_size / 30` per charge level
+   * (`docs/RMGR_SPEC.md` §5.3).
    */
   readonly scaleX?: number;
   readonly scaleY?: number;
@@ -320,8 +324,17 @@ export interface MatchResult {
 }
 
 export interface ReplayHeader {
-  /** Format version. `5` for everything this package currently supports - a total break from any earlier version, no migration path. */
+  /**
+   * Container format version. `serializeReplay` writes `6`; `parseReplay`
+   * reads versions `5` and `6`.
+   */
   readonly version: number;
+  /**
+   * Version of the `gameFamily` extension spec this file follows (`1` for the
+   * `smash64` events in `docs/RMGR_SPEC.md` §5; `0` when `gameFamily` is `""`).
+   * Always `0` when reading a legacy v5 file, whose header predates this field.
+   */
+  readonly familyVersion: number;
   /**
    * Which game-family extension event set applies - `""` if the ROM that
    * produced this file wasn't recognized by its recorder (a valid,
@@ -330,8 +343,18 @@ export interface ReplayHeader {
   readonly gameFamily: string;
   /** The recorded ROM's `GoodName` (mupen64plus-core's ROM database identity string) - which specific ROM build produced this file. */
   readonly goodName: string;
-  /** Which revision of this recorder's understanding of `goodName`'s memory layout produced this file - its own counter per `goodName`, not global. `0` when `gameFamily` is `""`. */
-  readonly recorderSchemaVersion: number;
+  /**
+   * Name and version of the program that wrote the file (UTF-8, e.g.
+   * `"RMG-K v0.9.16"` or `"RMG-K vdev-2310-a1b2c3d4"`). Empty string `""` when
+   * omitted by the writer or when reading a legacy v5 file.
+   */
+  readonly clientName: string;
+  /**
+   * Legacy v5 header field (per-`goodName` recorder revision). Present only
+   * when `version === 5`; omitted on v6 files, which replaced it with
+   * `familyVersion` and `clientName`.
+   */
+  readonly recorderSchemaVersion?: number;
   /** Wall-clock time the recording started, milliseconds since the Unix epoch (UTC). */
   readonly recordedAtEpochMillis: number;
   /** Byte length of the event stream after decompression, as recorded in the file. */
@@ -344,17 +367,17 @@ export interface ReplayHeader {
 export interface Replay {
   readonly header: ReplayHeader;
   readonly matchStart: MatchStart;
-  /** `null` when `header.gameFamily` is `""` (unrecognized game - core-only file). */
+  /** `null` when `header.gameFamily` is `""` or not `"smash64"` (core-only / unrecognized game family). */
   readonly matchSettings: MatchSettings | null;
   /** Sorted ascending by `frame`. */
   readonly frames: readonly Frame[];
   readonly matchEnd: MatchEnd;
-  /** `null` when `header.gameFamily` is `""` (unrecognized game - core-only file). */
+  /** `null` when `header.gameFamily` is `""` or not `"smash64"` (core-only / unrecognized game family). */
   readonly matchResult: MatchResult | null;
 }
 
 /**
- * The subset of `Replay` needed to serialize a file. `serializeReplay`
+ * The subset of `Replay` needed to serialize a v6 file. `serializeReplay`
  * computes `header` for you — you never fabricate it. Pass `gameFamily`
  * (and `matchSettings`/`matchResult`) to write a `smash64`-family file;
  * omit all three (or pass `gameFamily: ""`) for a core-only file.
@@ -362,10 +385,16 @@ export interface Replay {
 export interface SerializableReplay {
   /** See `ReplayHeader.gameFamily`. Omit or pass `""` for a core-only file - `matchSettings`/`matchResult` must then be omitted/null too. */
   readonly gameFamily?: string;
+  /**
+   * See `ReplayHeader.familyVersion`. Defaults to `SMASH_64_FAMILY_VERSION`
+   * (`1`) when `gameFamily` is non-empty; always written as `0` when
+   * `gameFamily` is empty.
+   */
+  readonly familyVersion?: number;
   /** See `ReplayHeader.goodName`. Truncated if longer than 64 bytes once UTF-8 encoded. */
   readonly goodName: string;
-  /** See `ReplayHeader.recorderSchemaVersion`. Defaults to `0`. */
-  readonly recorderSchemaVersion?: number;
+  /** See `ReplayHeader.clientName`. Truncated if longer than 32 bytes once UTF-8 encoded. Defaults to `""`. */
+  readonly clientName?: string;
   /** See `ReplayHeader.recordedAtEpochMillis`. */
   readonly recordedAtEpochMillis: number;
   readonly matchStart: MatchStart;
