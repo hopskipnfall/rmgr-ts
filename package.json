@@ -1,6 +1,6 @@
 {
   "name": "@hopskipnfall/rmgr",
-  "version": "0.1.0",
+  "version": "0.0.0-development",
   "description": "Reader/writer for RMG-K's .rmgr replay file format (format v5)",
   "type": "module",
   "sideEffects": false,
