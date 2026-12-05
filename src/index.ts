@@ -10,7 +10,9 @@ export {
   FORMAT_VERSION,
   HazardFlag,
   MAGIC,
+  MIN_READABLE_FORMAT_VERSION,
   SMASH_64_FAMILY,
+  SMASH_64_FAMILY_VERSION,
   hasButton,
   hasHazardFlag,
 } from "./constants.js";

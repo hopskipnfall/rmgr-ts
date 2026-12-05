@@ -8,22 +8,16 @@ game state for _Super Smash Bros. (N64) — Smash Remix_.
 > endorsed by, or sponsored by Nintendo. "Super Smash Bros." and other
 > referenced trademarks are the property of their respective owners.
 
-> **Alpha software.** This package and the `.rmgr` format it implements are
-> under active early development and subject to change without notice.
-> Replay files created with the current version of RMG-K are not guaranteed
-> to keep working with future versions of this package, or vice versa.
-
-> **Format version 5 — a total break from anything this package read/wrote
-> before.** There is no migration path and none is planned; `parseReplay`
-> currently reads/writes version 5 files.
+> **Format version 6 (with version 5 read support).** `serializeReplay`
+> writes format version 6 (the first stable version of `.rmgr`);
+> `parseReplay` reads both version 5 and version 6 files. Earlier prototype
+> versions (v4 and below) are not supported.
 
 The canonical on-disk format specification (`docs/RMGR_SPEC.md`) lives in the
 [`RMG-K`](https://github.com/Jay-Day/RMG-K) repository (see
 [Jay-Day/RMG-K#265](https://github.com/Jay-Day/RMG-K/pull/265)), where the C++
-recorder that writes `.rmgr` files is maintained. Note that RMG-K's canonical
-spec documents format version 6, whereas this package has not yet been updated
-from version 5. Section references to `docs/RMGR_SPEC.md` throughout this
-repository refer to that specification.
+recorder that writes `.rmgr` files is maintained. Section references to
+`docs/RMGR_SPEC.md` throughout this repository refer to that specification.
 
 > This package has no dependency on the C++ build, and lives in its own
 > repository, separate from `RMG-K`.
@@ -75,6 +69,7 @@ import { serializeReplay, SMASH_64_FAMILY } from "@hopskipnfall/rmgr";
 const bytes = await serializeReplay({
   gameFamily: SMASH_64_FAMILY,
   goodName: replay.header.goodName,
+  clientName: replay.header.clientName,
   recordedAtEpochMillis: replay.header.recordedAtEpochMillis,
   matchStart: replay.matchStart,
   matchSettings: replay.matchSettings,
@@ -99,21 +94,26 @@ to be explicit).
 function parseReplay(data: Uint8Array): Promise<Replay>;
 ```
 
-Parses a complete `.rmgr` file. **Async** — the event stream is
-zlib-compressed (see `docs/RMGR_SPEC.md` §3.4), and decompression goes
-through the async Web Streams `DecompressionStream` API (available in Node
-18+ and every modern browser, no external dependency). Throws
-`ReplayParseError` for structurally invalid data (bad magic bytes, an
-unsupported version, a missing `MatchStart`/`MatchEnd`, a recognized
-`gameFamily` missing its `MatchSettings`/`MatchResult`, an unrecognized event
-code with no declared size to skip by, or an unpaired
-`InputFrame`/`StateFrame`).
+Parses a complete `.rmgr` file (version 6, or legacy version 5). **Async** —
+the event stream is zlib-compressed (see `docs/RMGR_SPEC.md` §3.4), and
+decompression goes through the async Web Streams `DecompressionStream` API
+(available in Node 18+ and every modern browser, no external dependency).
+Throws `ReplayParseError` for structurally invalid data (bad magic bytes, an
+unsupported version, a truncated header or event stream, corrupt deflate data,
+a missing `MatchStart`/`MatchEnd`, a recognized `gameFamily` missing its
+`MatchSettings`/`MatchResult`, an unrecognized event code with no declared
+size to skip by, or a `StateFrame` with no matching `InputFrame`).
 
-Unlike earlier format versions, a valid v5 file is always the complete
-output of a match that reached `MatchEnd` — the writer buffers the whole
-match in memory and only writes anything once, at match end. There's no
-"truncated recording" case to tolerate; a file that doesn't parse cleanly is
-corrupt, not a crash artifact.
+A valid v5/v6 file is always the complete output of a match that reached
+`MatchEnd` — the writer buffers the whole match in memory and only writes
+anything once, at match end. There's no "truncated recording" case to
+tolerate; a file that doesn't parse cleanly is corrupt, not a crash artifact.
+
+`parseReplay` uses each file's `EventPayloads` table to decode known fields
+and skip any trailing fields added by newer family versions. Consumers
+interpreting extension fields should still check `replay.header.gameFamily`
+and `replay.header.familyVersion` (plus `goodName` and `clientName` for
+build- or writer-specific behavior) per `docs/RMGR_SPEC.md` §3.2.
 
 ### Serializing
 
@@ -121,16 +121,23 @@ corrupt, not a crash artifact.
 function serializeReplay(replay: SerializableReplay): Promise<Uint8Array>;
 ```
 
-Builds a complete `.rmgr` file in memory in one pass. **Async** for the
-mirror-image reason `parseReplay` is — compression via `CompressionStream`.
-`replay.frames` does not need to be pre-sorted.
+Builds a complete version 6 `.rmgr` file in memory in one pass. **Async**
+for the mirror-image reason `parseReplay` is — compression via
+`CompressionStream`. `replay.frames` does not need to be pre-sorted.
 
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
-write a full `smash64`-family file; omit all three (or pass `gameFamily:
-""`) to write a core-only (game-agnostic) file, in which case every frame's
-`state`/`items`/`hazardFlags` are ignored — only `input` is ever written.
-Mismatching these (a `gameFamily` with no `matchSettings`, or vice versa)
-throws.
+write a full `smash64` family v1 file (`familyVersion` is always written as
+`1`); omit all three (or pass `gameFamily: ""`) to write a core-only
+(game-agnostic) file, in which case `familyVersion` is written as `0` and
+every frame's `state`/`items`/`hazardFlags` are ignored — only `input` is
+ever written. Passing any other `gameFamily` value, or mismatching
+`gameFamily` and `matchSettings`/`matchResult`, throws.
+
+Any omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
+are zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2 (`scale = 0` means
+unreadable). Re-saving a legacy v5 schema-1/2 file as v6 therefore fills
+absent fields with `0` and permanently loses the distinction between "absent"
+and "0".
 
 ### Querying a parsed replay
 
@@ -159,8 +166,9 @@ replace it.
 - `SerializableReplay` — the subset `serializeReplay` needs; you never
   construct a `header` yourself.
 - Core (always present): `MatchStart`, `InputFrame`, `MatchEnd`.
-- `smash64`-family extension (present only when recognized): `MatchSettings`,
-  `StateFrame`, `ItemUpdate`.
+- `smash64`-family extension (present only when recognized): `MatchSettings`
+  (with `RemixGameplaySettings`/`RemixStageSettings`), `StateFrame`,
+  `ItemUpdate`, `MatchResult`.
 - `Frame`, `FramePortData` (`input` always, `state` only for a recognized
   family).
 - `PortIndex` (`0 | 1 | 2 | 3`), `SlotType` (`"human" | "cpu" | "empty"`),
@@ -175,8 +183,10 @@ import {
   hasButton,
   EventCode,
   FORMAT_VERSION,
+  MIN_READABLE_FORMAT_VERSION,
   MAGIC,
   SMASH_64_FAMILY,
+  SMASH_64_FAMILY_VERSION,
 } from "@hopskipnfall/rmgr";
 
 hasButton(inputFrame.buttons, ButtonBit.A); // true if A is held

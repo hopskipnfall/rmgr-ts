@@ -4,17 +4,26 @@ import type { GameEndReason, HandicapMode, SlotType } from "./types.js";
 export const MAGIC = "RMGR";
 
 /**
- * The only format version `serializeReplay` writes, and the only one
+ * The format version `serializeReplay` writes, and the newest version
  * `parseReplay` reads. `docs/RMGR_SPEC.md` (in the RMG-K repository) is the
- * authoritative byte-layout reference. This is a ground-up rewrite from
- * whatever this package read/wrote before - no read-compat shim for older
- * files exists or is planned, matching the C++ writer's own "no migration
- * path" stance.
+ * authoritative byte-layout reference.
  */
-export const FORMAT_VERSION = 5;
+export const FORMAT_VERSION = 6;
 
-/** Fixed size of the file header, in bytes. */
-export const HEADER_SIZE = 108;
+/**
+ * The oldest format version `parseReplay` still reads. Version 5 uses the
+ * same compressed event stream as version 6 with a narrower 108-byte header
+ * (`recorderSchemaVersion` instead of `familyVersion`/`clientName`), so
+ * existing v5 recordings remain readable alongside v6. Versions 4 and earlier
+ * are not supported.
+ */
+export const MIN_READABLE_FORMAT_VERSION = 5;
+
+/** Fixed size of the v6 file header, in bytes. */
+export const HEADER_SIZE = 136;
+
+/** Fixed size of the legacy v5 file header, in bytes. */
+export const V5_HEADER_SIZE = 108;
 
 /** Fixed width of the header's `goodName` field, in bytes. */
 export const GOOD_NAME_WIDTH = 64;
@@ -22,11 +31,17 @@ export const GOOD_NAME_WIDTH = 64;
 /** Fixed width of the header's `gameFamily` field, in bytes. */
 export const GAME_FAMILY_WIDTH = 16;
 
+/** Fixed width of the v6 header's `clientName` field, in bytes. */
+export const CLIENT_NAME_WIDTH = 32;
+
 /** Fixed width of each `MatchStart.playerNames` entry, in bytes. */
 export const PLAYER_NAME_WIDTH = 32;
 
 /** `ReplayHeader.gameFamily` value for Smash Remix / vanilla SSB64 recordings. */
 export const SMASH_64_FAMILY = "smash64";
+
+/** Current `ReplayHeader.familyVersion` for `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5). */
+export const SMASH_64_FAMILY_VERSION = 1;
 
 export const EventCode = {
   EventPayloads: 0x01,
@@ -52,9 +67,10 @@ export type EventCode = (typeof EventCode)[keyof typeof EventCode];
 
 /**
  * The payload size (bytes, excluding the 1-byte command code) this package
- * writes for each event type, and what it expects a file's own
- * `EventPayloads` event to declare. Declared here once so the reader,
- * writer, and their tests can't drift out of sync with each other.
+ * writes for each event type in format v6 (`smash64` family version 1), and
+ * what it expects a v6 file's `EventPayloads` event to declare. Declared here
+ * once so the reader, writer, and their tests can't drift out of sync with
+ * each other.
  */
 export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
   [EventCode.EventPayloads]: NaN, // self-describing; never looked up
@@ -69,25 +85,26 @@ export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
 };
 
 /**
- * `ItemUpdate`'s original payload size (recorder schema 1), ending after
- * `positionZ`. Files declaring this size have no `scaleX`/`scaleY`; the
- * writer also uses it for replays without scale data, so re-saving an old
- * file never invents scale values.
+ * `ItemUpdate`'s legacy payload size (v5 recorder schema 1), ending after
+ * `positionZ`. Legacy v5 files declaring this size have no `scaleX`/`scaleY`;
+ * v6 `smash64` family v1 files always write the full 33-byte layout.
  */
 export const ITEM_UPDATE_SIZE_WITHOUT_SCALE = 25;
 
 /**
- * `StateFrame`'s original payload size (recorder schema 1), ending after
- * `comboDamage`. Files declaring this size have no `scaleX`/`scaleY`/
- * `characterSpecific`; the writer also uses it for replays without them.
+ * `StateFrame`'s legacy payload size (v5 recorder schema 1), ending after
+ * `comboDamage`. Legacy v5 files declaring this size have no `scaleX`/
+ * `scaleY`/`characterSpecific`/`shieldHealth`/`specialHitStatus`/
+ * `knockbackResist`; v6 `smash64` family v1 files always write the full
+ * 71-byte layout.
  */
 export const STATE_FRAME_SIZE_SCHEMA_1 = 50;
 
 /**
- * `MatchSettings`'s original payload size (recorder schema 1/2), ending
- * after `portCpuLevel`. Files declaring this size have no `rngSeed` or
- * Remix `Toggles.asm` settings (recorder schema 3+ only); the writer also
- * uses it for replays without them.
+ * `MatchSettings`'s legacy payload size (v5 recorder schema 1/2), ending
+ * after `portCpuLevel`. Legacy v5 files declaring this size have no `rngSeed`
+ * or Remix `Toggles.asm` settings; v6 `smash64` family v1 files always write
+ * the full 75-byte layout.
  */
 export const MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS = 32;
 
