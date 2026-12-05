@@ -1,0 +1,47 @@
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+
+      - name: Verify release tag matches package.json version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          EXPECTED_TAG="v${PKG_VERSION}"
+          if [ "${RELEASE_TAG}" != "${EXPECTED_TAG}" ]; then
+            echo "Release tag (${RELEASE_TAG}) does not match package.json version (${EXPECTED_TAG})." >&2
+            exit 1
+          fi
+
+      - run: npm ci
+
+      # `prepublishOnly` builds dist/ and runs typecheck, tests, lint, and format checks.
+      # Uses npm Trusted Publishing (OIDC) with automatic provenance attestation.
+      - name: Publish to npm
+        env:
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "${IS_PRERELEASE}" = "true" ] || [[ "${PKG_VERSION}" == *-* ]]; then
+            npm publish --tag next
+          else
+            npm publish
+          fi

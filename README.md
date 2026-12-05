@@ -1,4 +1,4 @@
-# `@rmg-k/rmgr`
+# `@hopskipnfall/rmgr`
 
 A TypeScript reader/writer for RMG-K's `.rmgr` replay file format — per-match
 recordings of controller inputs, and (for a recognized game family) in-memory
@@ -25,23 +25,20 @@ spec documents format version 6, whereas this package has not yet been updated
 from version 5. Section references to `docs/RMGR_SPEC.md` throughout this
 repository refer to that specification.
 
-> Not yet published to npm. It has no dependency on the C++ build, and lives
-> in its own repository, separate from `RMG-K`.
+> This package has no dependency on the C++ build, and lives in its own
+> repository, separate from `RMG-K`.
 
 ## Install
 
-Not yet published to npm. For now, clone this repository and:
-
 ```bash
-npm install
-npm run build
+npm install @hopskipnfall/rmgr
 ```
 
 ## Quick start
 
 ```ts
 import { readFile } from "node:fs/promises";
-import { parseReplay, getPortTimeline } from "@rmg-k/rmgr";
+import { parseReplay, getPortTimeline } from "@hopskipnfall/rmgr";
 
 const bytes = await readFile("2026-08-24-Alice-Bob.rmgr");
 const replay = await parseReplay(new Uint8Array(bytes)); // async - the event stream is zlib-compressed
@@ -73,7 +70,7 @@ Writing a file back out:
 
 ```ts
 import { writeFile } from "node:fs/promises";
-import { serializeReplay, SMASH_64_FAMILY } from "@rmg-k/rmgr";
+import { serializeReplay, SMASH_64_FAMILY } from "@hopskipnfall/rmgr";
 
 const bytes = await serializeReplay({
   gameFamily: SMASH_64_FAMILY,
@@ -180,7 +177,7 @@ import {
   FORMAT_VERSION,
   MAGIC,
   SMASH_64_FAMILY,
-} from "@rmg-k/rmgr";
+} from "@hopskipnfall/rmgr";
 
 hasButton(inputFrame.buttons, ButtonBit.A); // true if A is held
 ```
@@ -205,7 +202,7 @@ import {
   isGrabState,
   isLedgeState,
   isFoxCharacter,
-} from "@rmg-k/rmgr";
+} from "@hopskipnfall/rmgr";
 
 getCharacterName(CharacterId.Fox); // "Fox"
 getCharacterName(CharacterId.Fox, "ja"); // "フォックス"
