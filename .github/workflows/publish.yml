@@ -20,18 +20,21 @@ jobs:
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
 
-      - name: Verify release tag matches package.json version
+      - run: npm ci
+
+      # GitHub Release tags are the source of truth for published versions;
+      # package.json stays at 0.0.0-development in source control and is
+      # stamped from the release tag here right before publishing.
+      - name: Set package version from release tag
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          PKG_VERSION=$(node -p "require('./package.json').version")
-          EXPECTED_TAG="v${PKG_VERSION}"
-          if [ "${RELEASE_TAG}" != "${EXPECTED_TAG}" ]; then
-            echo "Release tag (${RELEASE_TAG}) does not match package.json version (${EXPECTED_TAG})." >&2
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag (${RELEASE_TAG}) must be semver prefixed with 'v' (e.g. v0.2.0 or v0.2.0-alpha.1)." >&2
             exit 1
           fi
-
-      - run: npm ci
+          VERSION="${RELEASE_TAG#v}"
+          npm version "${VERSION}" --no-git-tag-version --allow-same-version
 
       # `prepublishOnly` builds dist/ and runs typecheck, tests, lint, and format checks.
       # Uses npm Trusted Publishing (OIDC) with automatic provenance attestation.
