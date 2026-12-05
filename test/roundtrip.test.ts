@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SMASH_64_FAMILY_VERSION } from "../src/constants.js";
 import { parseReplay } from "../src/parse.js";
 import { serializeReplay } from "../src/serialize.js";
 import {
@@ -26,7 +27,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.matchEnd).toEqual(input.matchEnd);
     expect(parsed.matchResult).toEqual(input.matchResult);
     expect(parsed.header.version).toBe(6);
-    expect(parsed.header.familyVersion).toBe(input.familyVersion);
+    expect(parsed.header.familyVersion).toBe(SMASH_64_FAMILY_VERSION);
     expect(parsed.header.gameFamily).toBe(input.gameFamily);
     expect(parsed.header.goodName).toBe(input.goodName);
     expect(parsed.header.clientName).toBe(input.clientName);
@@ -220,7 +221,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     );
   });
 
-  it("fills omitted optional smash64 fields with defaults when writing v6", async () => {
+  it("zero-fills omitted optional smash64 fields when writing v6", async () => {
     const minimalSettings = makeMatchSettings();
     const {
       rngSeed: _r,
@@ -274,11 +275,14 @@ describe("serializeReplay -> parseReplay round trip", () => {
       makeGameplaySettings(),
     );
     expect(parsed.matchSettings?.stageSettings).toEqual(makeStageSettings());
-    expect(parsed.frames[0]?.ports[0]?.state?.scaleX).toBe(1);
-    expect(parsed.frames[0]?.ports[0]?.state?.scaleY).toBe(1);
-    expect(parsed.frames[0]?.ports[0]?.state?.specialHitStatus).toBe(1);
-    expect(parsed.frames[0]?.items?.[0]?.scaleX).toBe(1);
-    expect(parsed.frames[0]?.items?.[0]?.scaleY).toBe(1);
+    expect(parsed.frames[0]?.ports[0]?.state?.scaleX).toBe(0);
+    expect(parsed.frames[0]?.ports[0]?.state?.scaleY).toBe(0);
+    expect(parsed.frames[0]?.ports[0]?.state?.characterSpecific).toBe(0);
+    expect(parsed.frames[0]?.ports[0]?.state?.shieldHealth).toBe(0);
+    expect(parsed.frames[0]?.ports[0]?.state?.specialHitStatus).toBe(0);
+    expect(parsed.frames[0]?.ports[0]?.state?.knockbackResist).toBe(0);
+    expect(parsed.frames[0]?.items?.[0]?.scaleX).toBe(0);
+    expect(parsed.frames[0]?.items?.[0]?.scaleY).toBe(0);
   });
 
   it("round-trips StageHazardUpdate.hazardFlags, omitting the event on frames where it's 0", async () => {

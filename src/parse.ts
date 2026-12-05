@@ -6,6 +6,7 @@ import {
   FORMAT_VERSION,
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
+  HEADER_SIZE,
   ITEM_UPDATE_SIZE_WITHOUT_SCALE,
   MAGIC,
   MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS,
@@ -13,6 +14,7 @@ import {
   PLAYER_NAME_WIDTH,
   SMASH_64_FAMILY,
   STATE_FRAME_SIZE_SCHEMA_1,
+  V5_HEADER_SIZE,
   gameEndReasonFromWire,
   handicapModeFromWire,
   slotTypeFromWire,
@@ -48,6 +50,11 @@ function readPortTuple<T>(read: () => T): readonly [T, T, T, T] {
 }
 
 function parseHeader(reader: BinaryReader): ReplayHeader {
+  if (reader.length < 5) {
+    throw new ReplayParseError(
+      `file is truncated: expected at least 5 bytes for magic and version, got ${reader.length}`,
+    );
+  }
   const magic = new TextDecoder("ascii").decode(reader.readBytes(4));
   if (magic !== MAGIC) {
     throw new ReplayParseError(
@@ -60,6 +67,13 @@ function parseHeader(reader: BinaryReader): ReplayHeader {
       `unsupported format version ${version} - this package reads versions ` +
         `${MIN_READABLE_FORMAT_VERSION}-${FORMAT_VERSION}. There is no migration path from earlier versions; ` +
         `re-record, or convert with a dedicated migration tool if one exists.`,
+    );
+  }
+
+  const expectedHeaderSize = version === 5 ? V5_HEADER_SIZE : HEADER_SIZE;
+  if (reader.length < expectedHeaderSize) {
+    throw new ReplayParseError(
+      `file is truncated: format version ${version} requires a ${expectedHeaderSize}-byte header, got ${reader.length}`,
     );
   }
 
@@ -402,9 +416,15 @@ function requireDeclaredSize(
  * "truncated recording" case to tolerate here; a file that doesn't parse
  * cleanly is corrupt, not a crash artifact.
  *
+ * Extension events are decoded using each file's `EventPayloads` declared
+ * sizes (skipping unknown event codes and trailing fields from newer family
+ * versions). Callers interpreting extension fields should still check
+ * `header.gameFamily` and `header.familyVersion` (plus `goodName` and
+ * `clientName`) per `docs/RMGR_SPEC.md` §3.2.
+ *
  * @throws {ReplayParseError} if the magic bytes or version are wrong, the
- *   compressed stream is truncated, an unrecognized event code has no declared
- *   size to skip by, a `MatchStart`/`MatchEnd` is missing, or an
+ *   header or compressed stream is truncated, an unrecognized event code has
+ *   no declared size to skip by, a `MatchStart`/`MatchEnd` is missing, or an
  *   `InputFrame`/`StateFrame` pair for some frame+port is incomplete.
  */
 export async function parseReplay(data: Uint8Array): Promise<Replay> {

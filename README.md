@@ -114,6 +114,12 @@ A valid v5/v6 file is always the complete output of a match that reached
 anything once, at match end. There's no "truncated recording" case to
 tolerate; a file that doesn't parse cleanly is corrupt, not a crash artifact.
 
+`parseReplay` uses each file's `EventPayloads` table to decode known fields
+and skip any trailing fields added by newer family versions. Consumers
+interpreting extension fields should still check `replay.header.gameFamily`
+and `replay.header.familyVersion` (plus `goodName` and `clientName` for
+build- or writer-specific behavior) per `docs/RMGR_SPEC.md` §3.2.
+
 ### Serializing
 
 ```ts
@@ -125,12 +131,18 @@ for the mirror-image reason `parseReplay` is — compression via
 `CompressionStream`. `replay.frames` does not need to be pre-sorted.
 
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
-write a full `smash64`-family file (with `familyVersion` defaulting to `1`);
-omit all three (or pass `gameFamily: ""`) to write a core-only
+write a full `smash64` family v1 file (`familyVersion` is always written as
+`1`); omit all three (or pass `gameFamily: ""`) to write a core-only
 (game-agnostic) file, in which case `familyVersion` is written as `0` and
 every frame's `state`/`items`/`hazardFlags` are ignored — only `input` is
-ever written. Mismatching these (a `gameFamily` with no `matchSettings`, or
-vice versa) throws.
+ever written. Passing any other `gameFamily` value, or mismatching
+`gameFamily` and `matchSettings`/`matchResult`, throws.
+
+Any omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
+are zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2 (`scale = 0` means
+unreadable). Re-saving a legacy v5 schema-1/2 file as v6 therefore fills
+absent fields with `0` and permanently loses the distinction between "absent"
+and "0".
 
 ### Querying a parsed replay
 

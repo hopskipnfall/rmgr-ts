@@ -1,4 +1,4 @@
-import { SMASH_64_FAMILY, SMASH_64_FAMILY_VERSION } from "../src/constants.js";
+import { SMASH_64_FAMILY } from "../src/constants.js";
 import type {
   Frame,
   ItemUpdate,
@@ -192,7 +192,6 @@ export function makeReplay(
 ): SerializableReplay {
   return {
     gameFamily: SMASH_64_FAMILY,
-    familyVersion: SMASH_64_FAMILY_VERSION,
     goodName: "SmashRemix2.0.1",
     clientName: "RMG-K v0.9.16",
     recordedAtEpochMillis: 1_766_000_000_000,

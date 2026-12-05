@@ -264,7 +264,6 @@ function buildExpectedEventBytes(): Uint8Array {
 
 const FIXTURE: SerializableReplay = {
   gameFamily: SMASH_64_FAMILY,
-  familyVersion: FIXTURE_FAMILY_VERSION,
   goodName: FIXTURE_GOOD_NAME,
   clientName: FIXTURE_CLIENT_NAME,
   recordedAtEpochMillis: FIXTURE_RECORDED_AT_EPOCH_MILLIS,
@@ -410,10 +409,8 @@ describe("serializeReplay wire format", () => {
     expect(bytes.byteLength).toBeGreaterThan(HEADER_SIZE);
   });
 
-  it("defaults familyVersion to 1 for smash64 and writes 0 for core-only files", async () => {
-    const { familyVersion: _omit, ...withoutFamilyVersion } = FIXTURE;
-    void _omit;
-    const smashBytes = await serializeReplay(withoutFamilyVersion);
+  it("writes familyVersion 1 for smash64 and 0 for core-only files", async () => {
+    const smashBytes = await serializeReplay(FIXTURE);
     const smashView = new DataView(
       smashBytes.buffer,
       smashBytes.byteOffset,
@@ -421,14 +418,18 @@ describe("serializeReplay wire format", () => {
     );
     expect(smashView.getUint16(0x05, true)).toBe(SMASH_64_FAMILY_VERSION);
 
-    const coreBytes = await serializeReplay(
-      makeCoreOnlyReplay({ familyVersion: 99 }),
-    );
+    const coreBytes = await serializeReplay(makeCoreOnlyReplay());
     const coreView = new DataView(
       coreBytes.buffer,
       coreBytes.byteOffset,
       HEADER_SIZE,
     );
     expect(coreView.getUint16(0x05, true)).toBe(0);
+  });
+
+  it("rejects an unsupported gameFamily rather than writing smash64 payloads under it", async () => {
+    await expect(
+      serializeReplay({ ...FIXTURE, gameFamily: "mk64" }),
+    ).rejects.toThrow(/unsupported gameFamily "mk64"/);
   });
 });

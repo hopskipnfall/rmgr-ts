@@ -124,6 +124,26 @@ describe("parseReplay error handling", () => {
     await expect(parseReplay(truncated)).rejects.toThrow(/truncated/i);
   });
 
+  it("rejects a file truncated inside the header with ReplayParseError", async () => {
+    await expect(parseReplay(new Uint8Array([0x52, 0x4d]))).rejects.toThrow(
+      ReplayParseError,
+    );
+
+    const v6 = await serializeReplay(makeReplay());
+    await expect(parseReplay(v6.subarray(0, HEADER_SIZE - 1))).rejects.toThrow(
+      ReplayParseError,
+    );
+    await expect(parseReplay(v6.subarray(0, HEADER_SIZE - 1))).rejects.toThrow(
+      /truncated/i,
+    );
+
+    const v5Truncated = new Uint8Array(V5_HEADER_SIZE - 1);
+    v5Truncated.set(new TextEncoder().encode(MAGIC), 0);
+    v5Truncated[4] = 5;
+    await expect(parseReplay(v5Truncated)).rejects.toThrow(ReplayParseError);
+    await expect(parseReplay(v5Truncated)).rejects.toThrow(/truncated/i);
+  });
+
   it("rejects a file whose first event isn't EventPayloads", async () => {
     const w = new BinaryWriter();
     w.writeU8(EventCode.MatchStart); // wrong: should be EventPayloads (0x01) first

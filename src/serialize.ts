@@ -10,6 +10,7 @@ import {
   HEADER_SIZE,
   MAGIC,
   PLAYER_NAME_WIDTH,
+  SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
   gameEndReasonToWire,
   handicapModeToWire,
@@ -36,7 +37,7 @@ const CORE_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<readonly [EventCode, number]> =
     [EventCode.MatchEnd, EVENT_PAYLOAD_SIZES[EventCode.MatchEnd]],
   ];
 
-/** `smash64` family v1 event codes/sizes - declared only when `gameFamily !== ""`. */
+/** `smash64` family v1 event codes/sizes - declared only when `gameFamily === SMASH_64_FAMILY`. */
 const SMASH_64_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
   readonly [EventCode, number]
 > = [
@@ -51,8 +52,8 @@ const SMASH_64_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
 ];
 
 /** Declares each event's payload size (`docs/RMGR_SPEC.md` §5.0). */
-function writeEventPayloads(w: BinaryWriter, familyRecognized: boolean): void {
-  const entries = familyRecognized
+function writeEventPayloads(w: BinaryWriter, isSmash64: boolean): void {
+  const entries = isSmash64
     ? [...CORE_EVENT_PAYLOADS_ENTRIES, ...SMASH_64_EVENT_PAYLOADS_ENTRIES]
     : CORE_EVENT_PAYLOADS_ENTRIES;
   w.writeU8(EventCode.EventPayloads);
@@ -174,11 +175,14 @@ function writeStateFrame(w: BinaryWriter, state: StateFrame): void {
   w.writeU32(state.actionFrameCounter);
   w.writeU32(state.comboHitCount);
   w.writeU32(state.comboDamage);
-  w.writeF32(state.scaleX ?? 1);
-  w.writeF32(state.scaleY ?? 1);
+  // Zero-fill any omitted optional fields per docs/RMGR_SPEC.md §3.2/§5.2
+  // (`scale = 0` means unreadable; avoids fabricating measured values when
+  // re-saving a legacy v5 schema-1 replay).
+  w.writeF32(state.scaleX ?? 0);
+  w.writeF32(state.scaleY ?? 0);
   w.writeI32(state.characterSpecific ?? 0);
   w.writeI32(state.shieldHealth ?? 0);
-  w.writeU8(state.specialHitStatus ?? 1);
+  w.writeU8(state.specialHitStatus ?? 0);
   w.writeF32(state.knockbackResist ?? 0);
 }
 
@@ -191,8 +195,8 @@ function writeItemUpdate(w: BinaryWriter, item: ItemUpdate): void {
   w.writeF32(item.positionX);
   w.writeF32(item.positionY);
   w.writeF32(item.positionZ);
-  w.writeF32(item.scaleX ?? 1);
-  w.writeF32(item.scaleY ?? 1);
+  w.writeF32(item.scaleX ?? 0);
+  w.writeF32(item.scaleY ?? 0);
 }
 
 function writeStageHazardUpdate(
@@ -225,31 +229,42 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * Streams API - see `compression.ts`.
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
- * `matchResult` to write a full `smash64`-family file (defaulting
- * `familyVersion` to `SMASH_64_FAMILY_VERSION`); omit all three (or pass
+ * `matchResult` to write a full `smash64` family v1 file (`familyVersion` is
+ * always written as `SMASH_64_FAMILY_VERSION`); omit all three (or pass
  * `gameFamily: ""`) to write a core-only (game-agnostic) file - in that case
  * `matchSettings`/`matchResult` must be omitted or `null`, `familyVersion` is
  * written as `0`, and every frame's `state`/`items`/`hazardFlags` are ignored
  * (only `input` is ever written).
  *
+ * Omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
+ * (for example when re-saving a legacy v5 schema-1/2 replay to v6) are
+ * zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2. Note that re-saving a v5
+ * file as v6 permanently loses the distinction between "absent" and "0".
+ *
  * `replay.frames` does not need to be pre-sorted — this function sorts by
  * frame number before writing.
  *
- * @throws {Error} if `gameFamily` is set but `matchSettings`/`matchResult`
- *   is missing, or vice versa.
+ * @throws {Error} if `gameFamily` is neither `""` nor `SMASH_64_FAMILY`, or
+ *   if `gameFamily` is `SMASH_64_FAMILY` without `matchSettings`/`matchResult`
+ *   (or vice versa).
  */
 export async function serializeReplay(
   replay: SerializableReplay,
 ): Promise<Uint8Array> {
   const gameFamily = replay.gameFamily ?? "";
-  const familyRecognized = gameFamily !== "";
+  if (gameFamily !== "" && gameFamily !== SMASH_64_FAMILY) {
+    throw new Error(
+      `unsupported gameFamily "${gameFamily}" - serializeReplay only supports "" (core-only) or "${SMASH_64_FAMILY}"`,
+    );
+  }
+  const isSmash64 = gameFamily === SMASH_64_FAMILY;
 
-  if (familyRecognized && (!replay.matchSettings || !replay.matchResult)) {
+  if (isSmash64 && (!replay.matchSettings || !replay.matchResult)) {
     throw new Error(
       `gameFamily is "${gameFamily}" but matchSettings/matchResult was not provided`,
     );
   }
-  if (!familyRecognized && (replay.matchSettings ?? replay.matchResult)) {
+  if (!isSmash64 && (replay.matchSettings ?? replay.matchResult)) {
     throw new Error(
       "matchSettings/matchResult was provided but gameFamily is empty - " +
         "pass gameFamily (e.g. SMASH_64_FAMILY) to write a family-extension file",
@@ -258,9 +273,9 @@ export async function serializeReplay(
 
   const eventStream = new BinaryWriter();
 
-  writeEventPayloads(eventStream, familyRecognized);
+  writeEventPayloads(eventStream, isSmash64);
   writeMatchStart(eventStream, replay.matchStart);
-  if (familyRecognized && replay.matchSettings) {
+  if (isSmash64 && replay.matchSettings) {
     writeMatchSettings(eventStream, replay.matchSettings);
   }
 
@@ -272,11 +287,11 @@ export async function serializeReplay(
         continue;
       }
       writeInputFrame(eventStream, frame.frame, port, portData.input);
-      if (familyRecognized && portData.state) {
+      if (isSmash64 && portData.state) {
         writeStateFrame(eventStream, portData.state);
       }
     }
-    if (familyRecognized) {
+    if (isSmash64) {
       for (const item of frame.items ?? []) {
         writeItemUpdate(eventStream, item);
       }
@@ -287,7 +302,7 @@ export async function serializeReplay(
   }
 
   writeMatchEnd(eventStream, replay.matchEnd);
-  if (familyRecognized && replay.matchResult) {
+  if (isSmash64 && replay.matchResult) {
     writeMatchResult(eventStream, replay.matchResult);
   }
 
@@ -297,9 +312,7 @@ export async function serializeReplay(
   const header = new BinaryWriter();
   header.writeBytes(new TextEncoder().encode(MAGIC));
   header.writeU8(FORMAT_VERSION);
-  header.writeU16(
-    familyRecognized ? (replay.familyVersion ?? SMASH_64_FAMILY_VERSION) : 0,
-  );
+  header.writeU16(isSmash64 ? SMASH_64_FAMILY_VERSION : 0);
   header.writeU8(0); // reserved
   header.writeFixedString(gameFamily, GAME_FAMILY_WIDTH);
   header.writeFixedString(replay.goodName, GOOD_NAME_WIDTH);

@@ -378,19 +378,14 @@ export interface Replay {
 
 /**
  * The subset of `Replay` needed to serialize a v6 file. `serializeReplay`
- * computes `header` for you — you never fabricate it. Pass `gameFamily`
- * (and `matchSettings`/`matchResult`) to write a `smash64`-family file;
- * omit all three (or pass `gameFamily: ""`) for a core-only file.
+ * computes `header` (including `version` and `familyVersion`) for you — you
+ * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
+ * `matchSettings`/`matchResult`) to write a `smash64`-family v1 file; omit
+ * all three (or pass `gameFamily: ""`) for a core-only file.
  */
 export interface SerializableReplay {
-  /** See `ReplayHeader.gameFamily`. Omit or pass `""` for a core-only file - `matchSettings`/`matchResult` must then be omitted/null too. */
+  /** See `ReplayHeader.gameFamily`. Must be `""` (or omitted) for a core-only file, or `SMASH_64_FAMILY` (`"smash64"`). */
   readonly gameFamily?: string;
-  /**
-   * See `ReplayHeader.familyVersion`. Defaults to `SMASH_64_FAMILY_VERSION`
-   * (`1`) when `gameFamily` is non-empty; always written as `0` when
-   * `gameFamily` is empty.
-   */
-  readonly familyVersion?: number;
   /** See `ReplayHeader.goodName`. Truncated if longer than 64 bytes once UTF-8 encoded. */
   readonly goodName: string;
   /** See `ReplayHeader.clientName`. Truncated if longer than 32 bytes once UTF-8 encoded. Defaults to `""`. */
