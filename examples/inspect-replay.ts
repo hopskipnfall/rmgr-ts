@@ -1,5 +1,5 @@
 /**
- * Sample usage of @rmg-k/rmgr: prints a human-readable summary of one or
+ * Sample usage of @hopskipnfall/rmgr: prints a human-readable summary of one or
  * more .rmgr files — match metadata, duration, per-player results, winner.
  *
  * Build the package first (this imports the compiled output, not the

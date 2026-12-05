@@ -1,8 +1,9 @@
 {
-  "name": "@rmg-k/rmgr",
+  "name": "@hopskipnfall/rmgr",
   "version": "0.1.0",
   "description": "Reader/writer for RMG-K's .rmgr replay file format",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,17 +13,31 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "prepublishOnly": "npm run build && npm run typecheck && npm test && npm run lint && npm run format:check"
   },
+  "keywords": [
+    "rmgr",
+    "rmg-k",
+    "smash64",
+    "smash-remix",
+    "replay",
+    "n64"
+  ],
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.9.0",
@@ -36,9 +51,13 @@
   "engines": {
     "node": ">=18"
   },
-  "license": "GPL-3.0-only",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/hopskipnfall/rmgr-ts#readme",
+  "bugs": {
+    "url": "https://github.com/hopskipnfall/rmgr-ts/issues"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/hopskipnfall/rmgr-ts.git"
+    "url": "git+https://github.com/hopskipnfall/rmgr-ts.git"
   }
 }
