@@ -497,8 +497,8 @@ const TEAM_TO_COLOR: Readonly<Record<number, number>> = {
 
 /**
  * The `teamColor` the game uses for a team ID in a team battle, or
- * `undefined` for an unknown team. Use it to get team colors from
- * `smash64` family v1 files, whose recorded `teamColor` is unreliable.
+ * `undefined` for an unknown team. `getPortColor()` uses it for files
+ * before `smash64` family v2, whose recorded `teamColor` is wrong.
  */
 export function teamColorForTeam(team: number): number | undefined {
   return TEAM_TO_COLOR[team];

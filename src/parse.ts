@@ -256,7 +256,7 @@ function parseInputFrame(reader: BinaryReader): InputFrame {
 /**
  * `declaredSize` is this file's own EventPayloads size for StateFrame: the
  * trailing scaleX/scaleY/characterSpecific/shieldHealth/specialHitStatus/
- * knockbackResist fields (v5 recorder schema 2+, v6 smash64 family v1) are
+ * knockbackResist fields (v5 recorder schema 2+, v6 smash64 family v1+) are
  * only read when it includes them, so legacy v5 schema-1 files (50 bytes)
  * parse without them.
  */
@@ -333,7 +333,7 @@ function parseMatchResult(reader: BinaryReader): MatchResult {
 
 /**
  * `declaredSize` is this file's own EventPayloads size for ItemUpdate: the
- * trailing scaleX/scaleY (v5 recorder schema 2+, v6 smash64 family v1) are
+ * trailing scaleX/scaleY (v5 recorder schema 2+, v6 smash64 family v1+) are
  * only read when it includes them, so legacy v5 schema-1 files (25 bytes)
  * parse without them.
  */

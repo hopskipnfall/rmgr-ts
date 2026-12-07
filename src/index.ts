@@ -1,7 +1,12 @@
 export { parseReplay, ReplayParseError } from "./parse.js";
 export { serializeReplay } from "./serialize.js";
 export { deflate, inflate } from "./compression.js";
-export { getFrame, getPortTimeline, getSeatedPorts } from "./query.js";
+export {
+  getFrame,
+  getPortColor,
+  getPortTimeline,
+  getSeatedPorts,
+} from "./query.js";
 export type { PortFrame } from "./query.js";
 
 export {

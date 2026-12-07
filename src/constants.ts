@@ -87,7 +87,7 @@ export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
 /**
  * `ItemUpdate`'s legacy payload size (v5 recorder schema 1), ending after
  * `positionZ`. Legacy v5 files declaring this size have no `scaleX`/`scaleY`;
- * v6 `smash64` family v1 files always write the full 33-byte layout.
+ * v6 `smash64` files (family v1+) always write the full 33-byte layout.
  */
 export const ITEM_UPDATE_SIZE_WITHOUT_SCALE = 25;
 
@@ -95,7 +95,7 @@ export const ITEM_UPDATE_SIZE_WITHOUT_SCALE = 25;
  * `StateFrame`'s legacy payload size (v5 recorder schema 1), ending after
  * `comboDamage`. Legacy v5 files declaring this size have no `scaleX`/
  * `scaleY`/`characterSpecific`/`shieldHealth`/`specialHitStatus`/
- * `knockbackResist`; v6 `smash64` family v1 files always write the full
+ * `knockbackResist`; v6 `smash64` files (family v1+) always write the full
  * 71-byte layout.
  */
 export const STATE_FRAME_SIZE_SCHEMA_1 = 50;

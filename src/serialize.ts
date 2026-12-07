@@ -78,7 +78,9 @@ function writeMatchStart(w: BinaryWriter, matchStart: MatchStart): void {
  * Writes the full 76-byte `MatchSettings` payload for `smash64` family v2
  * (`docs/RMGR_SPEC.md` §3.2, §5.1). Any omitted optional fields (for example
  * when re-saving a legacy v5 schema-1/2 replay, or a vanilla ROM with no
- * Smash Remix toggles) are zero-filled per spec §3.2.
+ * Smash Remix toggles) are zero-filled per spec §3.2. Values are written as
+ * given: re-saving a parsed pre-v2 file keeps its (wrong) `teamColor` and
+ * writes a missing `teamAttack` as off.
  */
 function writeMatchSettings(w: BinaryWriter, settings: MatchSettings): void {
   w.writeU8(EventCode.MatchSettings);
