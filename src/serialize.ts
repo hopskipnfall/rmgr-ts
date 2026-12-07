@@ -37,7 +37,7 @@ const CORE_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<readonly [EventCode, number]> =
     [EventCode.MatchEnd, EVENT_PAYLOAD_SIZES[EventCode.MatchEnd]],
   ];
 
-/** `smash64` family v1 event codes/sizes - declared only when `gameFamily === SMASH_64_FAMILY`. */
+/** `smash64` family v2 event codes/sizes - declared only when `gameFamily === SMASH_64_FAMILY`. */
 const SMASH_64_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
   readonly [EventCode, number]
 > = [
@@ -75,7 +75,7 @@ function writeMatchStart(w: BinaryWriter, matchStart: MatchStart): void {
 }
 
 /**
- * Writes the full 75-byte `MatchSettings` payload for `smash64` family v1
+ * Writes the full 76-byte `MatchSettings` payload for `smash64` family v2
  * (`docs/RMGR_SPEC.md` §3.2, §5.1). Any omitted optional fields (for example
  * when re-saving a legacy v5 schema-1/2 replay, or a vanilla ROM with no
  * Smash Remix toggles) are zero-filled per spec §3.2.
@@ -139,6 +139,7 @@ function writeMatchSettings(w: BinaryWriter, settings: MatchSettings): void {
   w.writeU8(sp?.dragonKingHUD ?? 0);
   w.writeU8(sp?.cameraMode ?? 0);
   w.writeU8(sp?.yoshiIslandCloudAnims ?? 0);
+  w.writeU8(settings.teamAttack ? 1 : 0);
 }
 
 function writeInputFrame(
@@ -229,7 +230,7 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * Streams API - see `compression.ts`.
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
- * `matchResult` to write a full `smash64` family v1 file (`familyVersion` is
+ * `matchResult` to write a full `smash64` family v2 file (`familyVersion` is
  * always written as `SMASH_64_FAMILY_VERSION`); omit all three (or pass
  * `gameFamily: ""`) to write a core-only (game-agnostic) file - in that case
  * `matchSettings`/`matchResult` must be omitted or `null`, `familyVersion` is

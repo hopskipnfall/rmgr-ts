@@ -39,7 +39,7 @@ function buildExpectedEventBytes(): Uint8Array {
   const EVENT_STREAM_SIZE =
     26 /* EventPayloads: code(1) + count(1) + 8 entries * 3 bytes each (24) */ +
     (1 + 132) /* MatchStart */ +
-    (1 + 75) /* MatchSettings */ +
+    (1 + 76) /* MatchSettings */ +
     (1 + 9) /* InputFrame */ +
     (1 + 71) /* StateFrame */ +
     (1 + 33) /* ItemUpdate */ +
@@ -98,7 +98,7 @@ function buildExpectedEventBytes(): Uint8Array {
   putU8(0x07);
   putU16(5); // StageHazardUpdate
   putU8(0x08);
-  putU16(75); // MatchSettings
+  putU16(76); // MatchSettings
   putU8(0x09);
   putU16(4); // MatchResult
 
@@ -189,6 +189,7 @@ function buildExpectedEventBytes(): Uint8Array {
   putU8(0); // dragonKingHUD
   putU8(0); // cameraMode
   putU8(1); // yoshiIslandCloudAnims = On
+  putU8(1); // teamAttack (0x4B, family v2)
 
   // --- InputFrame (0x03), frame 0, port 0 ---
   putU8(0x03);
@@ -297,6 +298,7 @@ const FIXTURE: SerializableReplay = {
       stageSelectLayout: 1,
       yoshiIslandCloudAnims: 1,
     }),
+    teamAttack: true,
   },
   frames: [
     {

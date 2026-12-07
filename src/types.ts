@@ -58,8 +58,18 @@ export interface MatchSettings {
   /** Index = port number, 0-3. Meaningless for a port whose `MatchStart.slotType` is `"empty"`. */
   readonly characterId: readonly [number, number, number, number];
   readonly costumeId: readonly [number, number, number, number];
+  /**
+   * The color the game shows for each port: 0 red, 1 blue, 2 yellow,
+   * 3 green, 4 grey (CPU). See `TEAM_COLOR_NAMES`. **Unreliable in
+   * `smash64` family v1 files** (the recorder read the wrong byte) - use
+   * `teamColorForTeam(portTeam[port])` for those instead.
+   */
   readonly teamColor: readonly [number, number, number, number];
-  /** Only meaningful when `teamsEnabled` is true. */
+  /**
+   * The team ID when `teamsEnabled` is true (0 red, 1 blue, 2 green,
+   * 3 yellow - see `TEAM_NAMES`), the port index when it's false.
+   * Meaningless for an empty port.
+   */
   readonly portTeam: readonly [number, number, number, number];
   /** Only meaningful when `handicapMode !== "off"`. */
   readonly portHandicap: readonly [number, number, number, number];
@@ -88,6 +98,12 @@ export interface MatchSettings {
   readonly gameplaySettings?: RemixGameplaySettings;
   /** See `gameplaySettings`. Always present in format v6 (`smash64` family v1); absent only for legacy v5 schema 1/2 files. */
   readonly stageSettings?: RemixStageSettings;
+  /**
+   * Whether teammates can hurt each other (Team Attack). Only applies when
+   * `teamsEnabled` is true. Present from `smash64` family v2; absent in
+   * family v1 and legacy v5 files.
+   */
+  readonly teamAttack?: boolean;
 }
 
 /**
@@ -380,7 +396,7 @@ export interface Replay {
  * The subset of `Replay` needed to serialize a v6 file. `serializeReplay`
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
- * `matchSettings`/`matchResult`) to write a `smash64`-family v1 file; omit
+ * `matchSettings`/`matchResult`) to write a `smash64`-family v2 file; omit
  * all three (or pass `gameFamily: ""`) for a core-only file.
  */
 export interface SerializableReplay {

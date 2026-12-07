@@ -453,6 +453,57 @@ export const STAGE_NAMES_JA: Readonly<Record<number, string>> = {
   0x39: "夢の泉",
 };
 
+/**
+ * `MatchSettings.portTeam` values in a team battle (`docs/RMGR_SPEC.md`
+ * §5.1.3). Yellow (3) exists only in Smash Remix.
+ */
+export const TEAM_NAMES: Readonly<Record<number, string>> = {
+  0: "Red",
+  1: "Blue",
+  2: "Green",
+  3: "Yellow",
+};
+
+export const TEAM_NAMES_JA: Readonly<Record<number, string>> = {
+  0: "赤",
+  1: "青",
+  2: "緑",
+  3: "黄",
+};
+
+/** `MatchSettings.teamColor` values (`docs/RMGR_SPEC.md` §5.1.3). */
+export const TEAM_COLOR_NAMES: Readonly<Record<number, string>> = {
+  0: "Red",
+  1: "Blue",
+  2: "Yellow",
+  3: "Green",
+  4: "Grey",
+};
+
+export const TEAM_COLOR_NAMES_JA: Readonly<Record<number, string>> = {
+  0: "赤",
+  1: "青",
+  2: "黄",
+  3: "緑",
+  4: "グレー",
+};
+
+const TEAM_TO_COLOR: Readonly<Record<number, number>> = {
+  0: 0,
+  1: 1,
+  2: 3,
+  3: 2,
+};
+
+/**
+ * The `teamColor` the game uses for a team ID in a team battle, or
+ * `undefined` for an unknown team. Use it to get team colors from
+ * `smash64` family v1 files, whose recorded `teamColor` is unreliable.
+ */
+export function teamColorForTeam(team: number): number | undefined {
+  return TEAM_TO_COLOR[team];
+}
+
 export const ActionStateId = {
   DeadD: 0x000,
   DeadS: 0x001,

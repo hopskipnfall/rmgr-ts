@@ -126,8 +126,8 @@ for the mirror-image reason `parseReplay` is — compression via
 `CompressionStream`. `replay.frames` does not need to be pre-sorted.
 
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
-write a full `smash64` family v1 file (`familyVersion` is always written as
-`1`); omit all three (or pass `gameFamily: ""`) to write a core-only
+write a full `smash64` family v2 file (`familyVersion` is always written as
+`2`); omit all three (or pass `gameFamily: ""`) to write a core-only
 (game-agnostic) file, in which case `familyVersion` is written as `0` and
 every frame's `state`/`items`/`hazardFlags` are ignored — only `input` is
 ever written. Passing any other `gameFamily` value, or mismatching

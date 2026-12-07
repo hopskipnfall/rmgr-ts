@@ -13,6 +13,9 @@ import {
   getRemixSettingValueName,
   getStageName,
   GoodName,
+  TEAM_COLOR_NAMES,
+  TEAM_NAMES,
+  teamColorForTeam,
   isAttackState,
   isCaptureState,
   isCrouchState,
@@ -815,5 +818,18 @@ describe("GoodName scoping", () => {
         lang: "ja",
       }),
     ).toBe("プププランド");
+  });
+});
+
+describe("team lookups", () => {
+  it("maps team IDs to the colors the game draws for them", () => {
+    expect(teamColorForTeam(0)).toBe(0); // red team -> red
+    expect(teamColorForTeam(1)).toBe(1); // blue team -> blue
+    expect(teamColorForTeam(2)).toBe(3); // green team -> green
+    expect(teamColorForTeam(3)).toBe(2); // yellow team -> yellow
+    expect(teamColorForTeam(4)).toBeUndefined();
+    for (let team = 0; team <= 3; team++) {
+      expect(TEAM_COLOR_NAMES[teamColorForTeam(team)!]).toBe(TEAM_NAMES[team]);
+    }
   });
 });

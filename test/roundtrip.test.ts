@@ -82,11 +82,13 @@ describe("serializeReplay -> parseReplay round trip", () => {
         portTeam: [1, 2, 0, 0],
         portHandicap: [15, 30, 0, 0],
         portCpuLevel: [0, 9, 0, 0],
+        teamAttack: true,
       }),
     });
     const parsed = await parseReplay(await serializeReplay(input));
 
     expect(parsed.matchSettings?.teamsEnabled).toBe(true);
+    expect(parsed.matchSettings?.teamAttack).toBe(true);
     expect(parsed.matchSettings?.handicapMode).toBe("auto");
     expect(parsed.matchSettings?.portTeam).toEqual([1, 2, 0, 0]);
     expect(parsed.matchSettings?.portHandicap).toEqual([15, 30, 0, 0]);
