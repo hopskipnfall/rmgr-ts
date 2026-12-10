@@ -74,6 +74,9 @@ const bytes = await serializeReplay({
   matchStart: replay.matchStart,
   matchSettings: replay.matchSettings,
   frames: replay.frames,
+  countdownFrames: replay.countdownFrames,
+  pauses: replay.pauses,
+  hasPauseData: replay.hasPauseData,
   matchEnd: replay.matchEnd,
   matchResult: replay.matchResult,
 });
@@ -126,12 +129,15 @@ for the mirror-image reason `parseReplay` is — compression via
 `CompressionStream`. `replay.frames` does not need to be pre-sorted.
 
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
-write a full `smash64` family v1 file (`familyVersion` is always written as
-`1`); omit all three (or pass `gameFamily: ""`) to write a core-only
-(game-agnostic) file, in which case `familyVersion` is written as `0` and
-every frame's `state`/`items`/`hazardFlags` are ignored — only `input` is
-ever written. Passing any other `gameFamily` value, or mismatching
-`gameFamily` and `matchSettings`/`matchResult`, throws.
+write a `smash64` family file (`familyVersion` is written as `4` with
+`PauseFrame` `0x0D` declared when the replay carries v4 data — `hasPauseData: true`,
+`countdownFrames`, `pauses`, or `matchEnd.finalFrame < 0` — and as `3` without
+`0x0D` otherwise, so re-serializing a v3 file preserves v3 semantics); omit all
+three (or pass `gameFamily: ""`) to write a core-only (game-agnostic) file, in
+which case `familyVersion` is written as `0` and every frame's
+`state`/`items`/`hazardFlags` (plus `countdownFrames`/`pauses`) are ignored —
+only `input` is ever written. Passing any other `gameFamily` value, or
+mismatching `gameFamily` and `matchSettings`/`matchResult`, throws.
 
 Any omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
 are zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2 (`scale = 0` means
@@ -143,14 +149,24 @@ and "0".
 
 ```ts
 function getFrame(replay: Replay, frameNumber: number): Frame | undefined;
+function getAllFrames(replay: Replay): readonly Frame[];
+function getPauseAfterFrame(
+  replay: Replay,
+  frameNumber: number,
+): PauseSpan | undefined;
+function getPauseFrames(replay: Replay): readonly PauseFrame[];
 function getPortTimeline(replay: Replay, port: PortIndex): readonly PortFrame[];
 function getSeatedPorts(replay: Replay): readonly PortIndex[];
 ```
 
-`replay.frames` is a plain sorted array and is always safe to iterate
-directly — these are just the two or three lookups that come up often
-enough to be worth naming. `getFrame` is O(n); prefer iterating
-`replay.frames` yourself in a hot loop over the whole file.
+`replay.frames` holds only ongoing match frames (`frame >= 0`) in ascending
+order so `frames.length` and frame-indexed analysis stay identical across
+`familyVersion` <= 3 and 4. Pre-match countdown frames (`frame < 0`,
+`-N..-1`) live in `replay.countdownFrames`, and pauses (`familyVersion` >= 4)
+live in `replay.pauses` (check `replay.hasPauseData` to distinguish "zero
+pauses recorded in v4" from "pauses unknown in v3 or earlier"). `getFrame` is
+O(n); prefer iterating `replay.frames` directly in a hot loop over the whole
+file.
 
 ### Types
 
@@ -161,14 +177,15 @@ type names and JSDoc here are meant to save you a context switch, not
 replace it.
 
 - `Replay` — a fully parsed file: `header`, `matchStart`, `matchSettings`
-  (`null` if core-only), `frames`, `matchEnd`, `matchResult` (`null` if
-  core-only).
+  (`null` if core-only), `frames` (`frame >= 0`), `countdownFrames`
+  (`frame < 0`), `pauses`, `hasPauseData`, `matchEnd`, `matchResult` (`null`
+  if core-only).
 - `SerializableReplay` — the subset `serializeReplay` needs; you never
   construct a `header` yourself.
 - Core (always present): `MatchStart`, `InputFrame`, `MatchEnd`.
 - `smash64`-family extension (present only when recognized): `MatchSettings`
   (with `RemixGameplaySettings`/`RemixStageSettings`), `StateFrame`,
-  `ItemUpdate`, `MatchResult`.
+  `ItemUpdate`, `PauseFrame`, `PausedFrame`, `PauseSpan`, `MatchResult`.
 - `Frame`, `FramePortData` (`input` always, `state` only for a recognized
   family).
 - `PortIndex` (`0 | 1 | 2 | 3`), `SlotType` (`"human" | "cpu" | "empty"`),

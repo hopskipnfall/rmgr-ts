@@ -2,7 +2,6 @@ import { BinaryReader } from "./binary.js";
 import { inflate } from "./compression.js";
 import {
   CLIENT_NAME_WIDTH,
-  EVENT_PAYLOAD_SIZES,
   EventCode,
   FORMAT_VERSION,
   GAME_FAMILY_WIDTH,
@@ -10,6 +9,9 @@ import {
   HEADER_SIZE,
   ITEM_UPDATE_SIZE_WITHOUT_SCALE,
   MAGIC,
+  MATCH_SETTINGS_SIZE_FAMILY_V1,
+  MATCH_SETTINGS_SIZE_FAMILY_V2,
+  MATCH_SETTINGS_SIZE_FAMILY_V3,
   MIN_READABLE_FORMAT_VERSION,
   PLAYER_NAME_WIDTH,
   SMASH_64_FAMILY,
@@ -28,6 +30,9 @@ import type {
   MatchResult,
   MatchSettings,
   MatchStart,
+  PauseFrame,
+  PauseSpan,
+  PausedFrame,
   PortIndex,
   RemixGameplaySettings,
   RemixStageSettings,
@@ -145,9 +150,10 @@ function parseMatchStart(reader: BinaryReader): MatchStart {
 
 /**
  * `declaredSize` is this file's own EventPayloads size for MatchSettings:
- * the trailing rngSeed/gameplaySettings/stageSettings (recorder schema 3+)
- * are only read when it includes them, so schema-1/2 files (32 bytes)
- * parse exactly as before, with none of them.
+ * trailing fields added across schema 3 / family v1 (75 bytes: rngSeed +
+ * Remix toggles), family v2 (76 bytes: teamAttack), and family v3/v4
+ * (87 bytes: sceneSeed*) are only read when `declaredSize` includes them, so
+ * older files parse without inventing absent fields.
  */
 function parseMatchSettings(
   reader: BinaryReader,
@@ -184,7 +190,7 @@ function parseMatchSettings(
     portHandicap,
     portCpuLevel,
   };
-  if (declaredSize < EVENT_PAYLOAD_SIZES[EventCode.MatchSettings]) return base;
+  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V1) return base;
 
   const rngSeed = reader.readI32();
   const gameplaySettings: RemixGameplaySettings = {
@@ -231,7 +237,29 @@ function parseMatchSettings(
     yoshiIslandCloudAnims: reader.readU8(),
   };
 
-  return { ...base, rngSeed, gameplaySettings, stageSettings };
+  const withRemixSettings: MatchSettings = {
+    ...base,
+    rngSeed,
+    gameplaySettings,
+    stageSettings,
+  };
+  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V2) return withRemixSettings;
+
+  const teamAttack = reader.readU8() !== 0;
+  const withTeamAttack: MatchSettings = { ...withRemixSettings, teamAttack };
+  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V3) return withTeamAttack;
+
+  const sceneSeed = reader.readI32();
+  const sceneSeedValid = reader.readU8() !== 0;
+  const sceneSeedDraws = reader.readU16();
+  const sceneSeedPrev = reader.readI32();
+  return {
+    ...withTeamAttack,
+    sceneSeed,
+    sceneSeedValid,
+    sceneSeedDraws,
+    sceneSeedPrev,
+  };
 }
 
 function parseInputFrame(reader: BinaryReader): InputFrame {
@@ -362,6 +390,26 @@ function parseStageHazardUpdate(reader: BinaryReader): {
   return { frame, hazardFlags };
 }
 
+function parseRngSeed(reader: BinaryReader): {
+  frame: number;
+  seed: number;
+} {
+  const frame = reader.readI32();
+  const seed = reader.readI32();
+  return { frame, seed };
+}
+
+function parsePauseFrame(reader: BinaryReader): PauseFrame {
+  const frame = reader.readI32();
+  const pauseIndex = reader.readU32();
+  const port = reader.readU8() as PortIndex;
+  const buttons = reader.readU16();
+  const stickX = reader.readI8();
+  const stickY = reader.readI8();
+  const pausingPort = reader.readU8() as PortIndex;
+  return { frame, pauseIndex, port, buttons, stickX, stickY, pausingPort };
+}
+
 interface MutableFrameEntry {
   input?: InputFrame;
   state?: StateFrame;
@@ -479,9 +527,12 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   let matchSettings: MatchSettings | null = null;
   let matchEnd: MatchEnd | undefined;
   let matchResult: MatchResult | null = null;
+  let hasPauseData: boolean;
   const frameEntries = new Map<number, Map<PortIndex, MutableFrameEntry>>();
   const itemsByFrame = new Map<number, ItemUpdate[]>();
   const hazardFlagsByFrame = new Map<number, number>();
+  const rngSeedByFrame = new Map<number, number>();
+  const pauseEventsByAfterFrame = new Map<number, Map<number, PauseFrame[]>>();
 
   const entryFor = (
     frameNumber: number,
@@ -509,6 +560,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
       );
     }
     const declaredSizes = parseEventPayloads(reader);
+    hasPauseData = isSmash64 && declaredSizes.has(EventCode.PauseFrame);
 
     const skipUnknownEvent = (code: number): void => {
       const size = declaredSizes.get(code);
@@ -638,6 +690,46 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
           hazardFlagsByFrame.set(hazard.frame, hazard.hazardFlags);
           break;
         }
+        case EventCode.RngSeed: {
+          if (!isSmash64) {
+            skipUnknownEvent(code);
+            break;
+          }
+          const rng = readKnownPayload(
+            reader,
+            requireDeclaredSize(declaredSizes, EventCode.RngSeed, "RngSeed"),
+            parseRngSeed,
+          );
+          rngSeedByFrame.set(rng.frame, rng.seed);
+          break;
+        }
+        case EventCode.PauseFrame: {
+          if (!isSmash64) {
+            skipUnknownEvent(code);
+            break;
+          }
+          const pf = readKnownPayload(
+            reader,
+            requireDeclaredSize(
+              declaredSizes,
+              EventCode.PauseFrame,
+              "PauseFrame",
+            ),
+            parsePauseFrame,
+          );
+          let byIndex = pauseEventsByAfterFrame.get(pf.frame);
+          if (!byIndex) {
+            byIndex = new Map();
+            pauseEventsByAfterFrame.set(pf.frame, byIndex);
+          }
+          let events = byIndex.get(pf.pauseIndex);
+          if (!events) {
+            events = [];
+            byIndex.set(pf.pauseIndex, events);
+          }
+          events.push(pf);
+          break;
+        }
         default:
           skipUnknownEvent(code);
           break;
@@ -669,6 +761,8 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     );
   }
 
+  // Attach RngSeed only to frames that already exist; never let an orphan
+  // RngSeed event fabricate a frame and shift frames.length.
   const frameNumbers = [
     ...new Set([
       ...frameEntries.keys(),
@@ -676,7 +770,8 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
       ...hazardFlagsByFrame.keys(),
     ]),
   ].sort((a, b) => a - b);
-  const frames: Frame[] = frameNumbers.map((frameNumber) => {
+
+  const buildFrame = (frameNumber: number): Frame => {
     const portEntries = frameEntries.get(frameNumber);
     const ports: Partial<Record<PortIndex, FramePortData>> = {};
     if (portEntries) {
@@ -693,14 +788,67 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     }
     const items = itemsByFrame.get(frameNumber) ?? [];
     const hazardFlags = hazardFlagsByFrame.get(frameNumber) ?? 0;
-    return { frame: frameNumber, ports, items, hazardFlags };
-  });
+    const rngSeed = rngSeedByFrame.get(frameNumber);
+    return rngSeed !== undefined
+      ? { frame: frameNumber, ports, items, hazardFlags, rngSeed }
+      : { frame: frameNumber, ports, items, hazardFlags };
+  };
+
+  const countdownFrames: Frame[] = [];
+  const frames: Frame[] = [];
+  for (const frameNumber of frameNumbers) {
+    const frame = buildFrame(frameNumber);
+    if (frameNumber < 0) {
+      countdownFrames.push(frame);
+    } else {
+      frames.push(frame);
+    }
+  }
+
+  const pauses: PauseSpan[] = [];
+  const sortedAfterFrames = [...pauseEventsByAfterFrame.keys()].sort(
+    (a, b) => a - b,
+  );
+  for (const afterFrame of sortedAfterFrames) {
+    const byIndex = pauseEventsByAfterFrame.get(afterFrame)!;
+    const sortedIndices = [...byIndex.keys()].sort((a, b) => a - b);
+    const pausedFrames: PausedFrame[] = [];
+    for (const pauseIndex of sortedIndices) {
+      const events = byIndex.get(pauseIndex)!;
+      const ports: Partial<Record<PortIndex, PauseFrame>> = {};
+      for (const ev of events) {
+        if (ports[ev.port] !== undefined) {
+          throw new ReplayParseError(
+            `duplicate PauseFrame for frame ${afterFrame} pauseIndex ${pauseIndex} port ${ev.port}`,
+          );
+        }
+        ports[ev.port] = ev;
+      }
+      const pausingPort = events[0]!.pausingPort;
+      pausedFrames.push({
+        frame: afterFrame,
+        pauseIndex,
+        pausingPort,
+        ports,
+      });
+    }
+    if (pausedFrames.length > 0) {
+      pauses.push({
+        afterFrame,
+        pausingPort: pausedFrames[0]!.pausingPort,
+        frames: pausedFrames,
+      });
+    }
+  }
 
   return {
     header,
     matchStart,
     matchSettings,
     frames,
+    countdownFrames,
+    pauses,
+    hasPauseData,
     matchEnd,
     matchResult,
   };
