@@ -111,4 +111,37 @@ describe("BinaryWriter -> BinaryReader round trip", () => {
     expect(r.position).toBe(6);
     expect(r.hasMore()).toBe(false);
   });
+
+  it("round-trips exact 64-bit values via writeBigU64/readBigU64, including values above MAX_SAFE_INTEGER", () => {
+    const values = [
+      0n,
+      1n,
+      0x0000_0001_0000_000fn,
+      BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+      0x8000_0000_0000_0001n,
+      0xffff_ffff_ffff_ffffn,
+    ];
+    const w = new BinaryWriter();
+    for (const v of values) {
+      w.writeBigU64(v);
+    }
+    const bytes = w.toUint8Array();
+    expect(bytes.byteLength).toBe(values.length * 8);
+
+    // Verify little-endian encoding of 0x0000_0001_0000_000fn (index 2, bytes 16..23)
+    expect([...bytes.subarray(16, 24)]).toEqual([
+      0x0f, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    ]);
+
+    const r = new BinaryReader(bytes);
+    for (const expected of values) {
+      expect(r.readBigU64()).toBe(expected);
+    }
+    expect(r.hasMore()).toBe(false);
+  });
+
+  it("throws RangeError when readBigU64 would overrun the buffer", () => {
+    const r = new BinaryReader(new Uint8Array(7));
+    expect(() => r.readBigU64()).toThrow(RangeError);
+  });
 });

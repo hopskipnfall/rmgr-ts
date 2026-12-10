@@ -8,19 +8,45 @@ export {
   getPauseFrames,
   getPortColor,
   getPortTimeline,
+  getSaveData,
   getSeatedPorts,
 } from "./query.js";
 export type { PortFrame } from "./query.js";
 
 export {
+  REMIX_2_0_1_SRAM_REVISION,
+  REMIX_2_0_1_TOGGLE_COUNT,
+  REMIX_2_0_1_TOGGLE_INDEX,
+  getRemix201Toggle,
+  getRemixCssDebugMenu,
+  getRemixCssDebugMenuValue,
+  getRemixModeGlobals,
+} from "./remixSettings.js";
+export type { Remix201ToggleKey } from "./remixSettings.js";
+
+export {
   ButtonBit,
+  CHEAT_INDEX_NONE,
   EventCode,
   FORMAT_VERSION,
   HazardFlag,
   MAGIC,
+  MATCH_SETTINGS_SIZE_FAMILY_V1,
+  MATCH_SETTINGS_SIZE_FAMILY_V2,
+  MATCH_SETTINGS_SIZE_FAMILY_V3,
+  MATCH_SETTINGS_SIZE_FAMILY_V4,
+  MATCH_SETTINGS_SIZE_FAMILY_V5,
   MIN_READABLE_FORMAT_VERSION,
+  REMIX_SETTINGS_CHUNK_ELEMENTS,
+  RemixCssDebugMenuItem,
+  RemixModeGlobalIndex,
+  RemixSettingsCaptureSource,
+  RemixSettingsKind,
+  SAVE_DATA_CHUNK_BYTES,
   SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
+  SaveDataKind,
+  SaveSource,
   hasButton,
   hasHazardFlag,
 } from "./constants.js";
@@ -109,6 +135,7 @@ export type {
 } from "./lookups.js";
 
 export type {
+  CheatCode,
   Frame,
   FramePortData,
   GameEndReason,
@@ -123,11 +150,17 @@ export type {
   PauseSpan,
   PausedFrame,
   PortIndex,
+  PortValues,
+  RemixCssDebugMenu,
   RemixGameplaySettings,
+  RemixModeGlobals,
+  RemixSettingsData,
   RemixStageSettings,
   Replay,
   ReplayHeader,
+  SaveDataGroup,
   SerializableReplay,
+  SessionSettings,
   SlotType,
   StateFrame,
 } from "./types.js";

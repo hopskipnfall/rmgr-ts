@@ -146,3 +146,40 @@ export function getPortColor(
   if (settings.teamsEnabled) return teamColorForTeam(settings.portTeam[port]);
   return slot === "cpu" ? 4 : port;
 }
+
+/**
+ * Returns the reassembled `SaveData` (`0x0E`) bytes in effect at `frame`
+ * (defaulting to `0`, the initial save at match start) for `kind`
+ * (`SaveDataKind` in `constants.ts`), or `undefined` if no valid group exists
+ * for that kind (`docs/RMGR_SPEC.md` §4.6).
+ *
+ * Per §4.6, selects the group with the greatest `frame <= targetFrame` (for
+ * `targetFrame = 0`, the latest group at or before frame 0), or the earliest
+ * group overall if `targetFrame` precedes every recorded group.
+ */
+export function getSaveData(
+  replay: Replay,
+  kind: number,
+  frame = 0,
+): Uint8Array | undefined {
+  const groups = replay.saveData;
+  if (!groups || groups.length === 0) return undefined;
+
+  let bestLe: { readonly frame: number; readonly data: Uint8Array } | undefined;
+  let earliest:
+    { readonly frame: number; readonly data: Uint8Array } | undefined;
+
+  for (const group of groups) {
+    if (group.kind !== kind) continue;
+    if (group.frame <= frame) {
+      if (bestLe === undefined || group.frame >= bestLe.frame) {
+        bestLe = group;
+      }
+    }
+    if (earliest === undefined || group.frame < earliest.frame) {
+      earliest = group;
+    }
+  }
+
+  return bestLe ? bestLe.data : earliest?.data;
+}

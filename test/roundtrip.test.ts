@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { SMASH_64_FAMILY_VERSION } from "../src/constants.js";
+import {
+  CHEAT_INDEX_NONE,
+  RemixSettingsCaptureSource,
+  SMASH_64_FAMILY_VERSION,
+  SaveDataKind,
+  SaveSource,
+} from "../src/constants.js";
 import { parseReplay } from "../src/parse.js";
 import { serializeReplay } from "../src/serialize.js";
 import {
@@ -435,7 +441,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
 
     const parsed = await parseReplay(await serializeReplay(input));
 
-    expect(parsed.header.familyVersion).toBe(SMASH_64_FAMILY_VERSION);
+    expect(parsed.header.familyVersion).toBe(4);
     expect(parsed.hasPauseData).toBe(true);
     expect(parsed.frames).toEqual(ongoingFrames);
     expect(parsed.frames).toHaveLength(3);
@@ -554,5 +560,220 @@ describe("serializeReplay -> parseReplay round trip", () => {
     );
     expect(resaved.header.familyVersion).toBe(4);
     expect(resaved.hasPauseData).toBe(true);
+  });
+
+  it("round-trips a full familyVersion 5 Smash Remix replay with SessionSettings, CheatCode, SaveData, MatchSettings v5, and RemixSettings", async () => {
+    const toggles = Array.from({ length: 531 }, (_, i) =>
+      i % 17 === 0 ? i : 0,
+    );
+    const cssDebugMenu = Array.from({ length: 76 }, (_, i) =>
+      i === 68 ? 999 : i % 5,
+    );
+    const modeGlobals = [
+      0x00f7, 3, 0, 45, 1, 199, 0xff, 5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 3,
+      0, 0, 10, 3, 0, 0, 0,
+    ];
+    const sram = new Uint8Array(600);
+    sram[0] = 0x53;
+    sram[255] = 0xaa;
+    sram[599] = 0x7f;
+
+    const input = makeReplay({
+      sessionSettings: {
+        countPerOp: 1,
+        countPerOpDenomPot: 0,
+        siDmaDuration: -1,
+        expansionPak: true,
+        saveType: 2,
+        randomizeInterrupt: false,
+        saveSource: SaveSource.SessionSupplied,
+      },
+      cheatCodes: [
+        { frame: 0, cheatIndex: 0, address: 0x800a4ad0, value: 0x00000016 },
+        { frame: 0, cheatIndex: 0, address: 0x81001234, value: 0x0000abcd },
+        { frame: 10, cheatIndex: CHEAT_INDEX_NONE, address: 0, value: 0 },
+      ],
+      saveData: [
+        { frame: 0, kind: SaveDataKind.Sram, data: sram },
+        { frame: 0, kind: SaveDataKind.Eeprom, data: new Uint8Array(0) },
+      ],
+      matchSettings: makeMatchSettings({
+        sceneSeed: 0x12345678,
+        sceneSeedValid: true,
+        sceneSeedDraws: 970,
+        sceneSeedPrev: 0x12345678,
+        sceneFrameCounter: 707,
+        itemToggles: 0x0000_0001_000f_1234n,
+      }),
+      remixSettings: {
+        toggles,
+        togglesCaptureSource: RemixSettingsCaptureSource.SceneSwitch,
+        cssDebugMenu,
+        cssDebugMenuCaptureSource: RemixSettingsCaptureSource.SceneSwitch,
+        modeGlobals,
+        modeGlobalsCaptureSource: RemixSettingsCaptureSource.SceneSwitch,
+        malformedKinds: [],
+      },
+      countdownFrames: [makeFrame(-2, [0, 1]), makeFrame(-1, [0, 1])],
+      pauses: [makePauseSpan(1, 2, 0)],
+    });
+
+    const parsed = await parseReplay(await serializeReplay(input));
+
+    expect(parsed.header.familyVersion).toBe(SMASH_64_FAMILY_VERSION);
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.hasCheatCodeData).toBe(true);
+    expect(parsed.hasSaveData).toBe(true);
+    expect(parsed.malformedSaveDataKinds).toEqual([]);
+    expect(parsed.hasRemixSettings).toBe(true);
+    expect(parsed.sessionSettings).toEqual(input.sessionSettings);
+    expect(parsed.cheatCodes).toEqual(input.cheatCodes);
+    expect(parsed.saveData).toEqual(input.saveData);
+    expect(parsed.matchSettings).toEqual(input.matchSettings);
+    expect(parsed.remixSettings).toEqual(input.remixSettings);
+    expect(parsed.countdownFrames).toEqual(input.countdownFrames);
+    expect(parsed.pauses).toEqual(input.pauses);
+  });
+
+  it("round-trips RemixSettings kind 0 totalCount == 0 (toggles: null, captureSource preserved)", async () => {
+    const input = makeReplay({
+      remixSettings: {
+        toggles: null,
+        togglesCaptureSource: RemixSettingsCaptureSource.FileOpenFallback,
+        cssDebugMenu: new Array<number>(76).fill(0),
+        cssDebugMenuCaptureSource: RemixSettingsCaptureSource.FileOpenFallback,
+        modeGlobals: [0x00f7, ...new Array<number>(21).fill(0)],
+        modeGlobalsCaptureSource: RemixSettingsCaptureSource.FileOpenFallback,
+        malformedKinds: [],
+      },
+    });
+    const parsed = await parseReplay(await serializeReplay(input));
+
+    expect(parsed.header.familyVersion).toBe(5);
+    expect(parsed.remixSettings?.toggles).toBeNull();
+    expect(parsed.remixSettings?.togglesCaptureSource).toBe(
+      RemixSettingsCaptureSource.FileOpenFallback,
+    );
+    expect(parsed.remixSettings?.malformedKinds).toEqual([]);
+    expect(parsed.remixSettings?.cssDebugMenu).toHaveLength(76);
+    expect(parsed.remixSettings?.modeGlobals?.[0]).toBe(0x00f7);
+  });
+
+  it("round-trips a familyVersion 5 Vanilla replay (0x0F declared with zero RemixSettings events)", async () => {
+    const input = makeReplay({
+      goodName: "Super Smash Bros. (U) [!]",
+      matchSettings: makeMatchSettings({
+        sceneFrameCounter: 0,
+        itemToggles: 0x0000_0000_000a_55aan,
+      }),
+      hasRemixSettings: true,
+      remixSettings: null,
+    });
+    const parsed = await parseReplay(await serializeReplay(input));
+
+    expect(parsed.header.familyVersion).toBe(5);
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.hasRemixSettings).toBe(true);
+    expect(parsed.remixSettings).toBeNull();
+    expect(parsed.matchSettings?.sceneFrameCounter).toBe(0);
+    expect(parsed.matchSettings?.itemToggles).toBe(0x0000_0000_000a_55aan);
+  });
+
+  it("round-trips core-only replays with modern SessionSettings (auto-declaring 0x0E) and legacy saveLoadingDisabled (without 0x0E)", async () => {
+    // Legacy SessionSettings (0x0A without 0x0E)
+    const legacyCore = makeCoreOnlyReplay({
+      sessionSettings: {
+        countPerOp: 2,
+        countPerOpDenomPot: 1,
+        siDmaDuration: 1280,
+        expansionPak: false,
+        saveType: 0,
+        randomizeInterrupt: true,
+        legacySaveLoadingDisabled: true,
+      },
+      hasCheatCodeData: true,
+      cheatCodes: [],
+    });
+    const parsedLegacy = await parseReplay(await serializeReplay(legacyCore));
+    expect(parsedLegacy.header.familyVersion).toBe(0);
+    expect(parsedLegacy.sessionSettings).toEqual(legacyCore.sessionSettings);
+    expect(parsedLegacy.sessionSettings?.saveSource).toBeUndefined();
+    expect(parsedLegacy.sessionSettings?.legacySaveLoadingDisabled).toBe(true);
+    expect(parsedLegacy.hasCheatCodeData).toBe(true);
+    expect(parsedLegacy.cheatCodes).toEqual([]);
+    expect(parsedLegacy.hasSaveData).toBe(false);
+
+    // Non-legacy SessionSettings with omitted saveSource defaults to SaveSource.Own (0) and auto-declares 0x0E
+    const defaultSourceCore = makeCoreOnlyReplay({
+      sessionSettings: {
+        countPerOp: 1,
+        countPerOpDenomPot: 0,
+        siDmaDuration: -1,
+        expansionPak: true,
+        saveType: 2,
+        randomizeInterrupt: false,
+      },
+    });
+    const parsedDefault = await parseReplay(
+      await serializeReplay(defaultSourceCore),
+    );
+    expect(parsedDefault.hasSaveData).toBe(true);
+    expect(parsedDefault.sessionSettings?.saveSource).toBe(SaveSource.Own);
+    expect(
+      parsedDefault.sessionSettings?.legacySaveLoadingDisabled,
+    ).toBeUndefined();
+
+    // Modern SessionSettings + CheatCode + SaveData
+    const v2Core = makeCoreOnlyReplay({
+      sessionSettings: {
+        countPerOp: 1,
+        countPerOpDenomPot: 0,
+        siDmaDuration: -1,
+        expansionPak: true,
+        saveType: 2,
+        randomizeInterrupt: false,
+        saveSource: SaveSource.Own,
+      },
+      cheatCodes: [
+        { frame: 0, cheatIndex: 0, address: 0x80100000, value: 0x00000001 },
+      ],
+      saveData: [
+        {
+          frame: 0,
+          kind: SaveDataKind.ControllerPak1,
+          data: new Uint8Array([0xde, 0xad, 0xbe, 0xef]),
+        },
+      ],
+    });
+    const parsedV2 = await parseReplay(await serializeReplay(v2Core));
+    expect(parsedV2.header.familyVersion).toBe(0);
+    expect(parsedV2.sessionSettings?.saveSource).toBe(SaveSource.Own);
+    expect(parsedV2.sessionSettings?.legacySaveLoadingDisabled).toBeUndefined();
+    expect(parsedV2.cheatCodes).toEqual(v2Core.cheatCodes);
+    expect(parsedV2.saveData).toEqual(v2Core.saveData);
+    expect(parsedV2.hasSaveData).toBe(true);
+    expect(parsedV2.hasRemixSettings).toBe(false);
+    expect(parsedV2.remixSettings).toBeNull();
+  });
+
+  it("round-trips malformed RemixSettings kind 0 as totalCount == 0 (unknown marker)", async () => {
+    const input = makeReplay({
+      remixSettings: {
+        toggles: null,
+        togglesCaptureSource: null,
+        cssDebugMenu: new Array<number>(76).fill(0),
+        cssDebugMenuCaptureSource: RemixSettingsCaptureSource.SceneSwitch,
+        modeGlobals: [0x00f7, ...new Array<number>(21).fill(0)],
+        modeGlobalsCaptureSource: RemixSettingsCaptureSource.SceneSwitch,
+        malformedKinds: [0],
+      },
+    });
+    const parsed = await parseReplay(await serializeReplay(input));
+    expect(parsed.header.familyVersion).toBe(5);
+    expect(parsed.remixSettings?.toggles).toBeNull();
+    expect(parsed.remixSettings?.togglesCaptureSource).toBe(0);
+    expect(parsed.remixSettings?.malformedKinds).toEqual([]);
+    expect(parsed.remixSettings?.cssDebugMenu).toHaveLength(76);
+    expect(parsed.remixSettings?.modeGlobals?.[0]).toBe(0x00f7);
   });
 });

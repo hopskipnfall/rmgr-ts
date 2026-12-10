@@ -12,16 +12,22 @@ import {
   MATCH_SETTINGS_SIZE_FAMILY_V1,
   MATCH_SETTINGS_SIZE_FAMILY_V2,
   MATCH_SETTINGS_SIZE_FAMILY_V3,
+  MATCH_SETTINGS_SIZE_FAMILY_V5,
   MIN_READABLE_FORMAT_VERSION,
   PLAYER_NAME_WIDTH,
+  REMIX_SETTINGS_CHUNK_ELEMENTS,
+  SAVE_DATA_CHUNK_BYTES,
   SMASH_64_FAMILY,
   STATE_FRAME_SIZE_SCHEMA_1,
+  SaveDataKind,
+  RemixSettingsKind,
   V5_HEADER_SIZE,
   gameEndReasonFromWire,
   handicapModeFromWire,
   slotTypeFromWire,
 } from "./constants.js";
 import type {
+  CheatCode,
   Frame,
   FramePortData,
   InputFrame,
@@ -35,9 +41,12 @@ import type {
   PausedFrame,
   PortIndex,
   RemixGameplaySettings,
+  RemixSettingsData,
   RemixStageSettings,
   Replay,
   ReplayHeader,
+  SaveDataGroup,
+  SessionSettings,
   StateFrame,
 } from "./types.js";
 
@@ -148,12 +157,106 @@ function parseMatchStart(reader: BinaryReader): MatchStart {
   return { playerNames, slotType };
 }
 
+function parseSessionSettings(
+  reader: BinaryReader,
+  hasSaveData: boolean,
+): SessionSettings {
+  const countPerOp = reader.readU32();
+  const countPerOpDenomPot = reader.readU32();
+  const siDmaDuration = reader.readI32();
+  const expansionPak = reader.readU8() !== 0;
+  const saveType = reader.readU8();
+  const randomizeInterrupt = reader.readU8() !== 0;
+  const rawByte0F = reader.readU8();
+  const base: SessionSettings = {
+    countPerOp,
+    countPerOpDenomPot,
+    siDmaDuration,
+    expansionPak,
+    saveType,
+    randomizeInterrupt,
+  };
+  // Per docs/RMGR_SPEC.md §4.4, byte 0x0F is `saveSource` when `SaveData`
+  // (0x0E) is declared in `EventPayloads`, and the legacy `saveLoadingDisabled`
+  // flag when `0x0A` is declared without `0x0E`.
+  return hasSaveData
+    ? { ...base, saveSource: rawByte0F }
+    : { ...base, legacySaveLoadingDisabled: rawByte0F !== 0 };
+}
+
+function parseCheatCode(reader: BinaryReader): CheatCode {
+  const frame = reader.readI32();
+  const cheatIndex = reader.readU16();
+  const address = reader.readU32();
+  const value = reader.readU32();
+  return { frame, cheatIndex, address, value };
+}
+
+interface RawSaveDataChunk {
+  readonly frame: number;
+  readonly kind: number;
+  readonly reservedNonZero: boolean;
+  readonly totalSize: number;
+  readonly offset: number;
+  readonly data: Uint8Array;
+}
+
+function parseSaveDataChunk(reader: BinaryReader): RawSaveDataChunk {
+  const frame = reader.readI32();
+  const kind = reader.readU8();
+  const r0 = reader.readU8();
+  const r1 = reader.readU8();
+  const r2 = reader.readU8();
+  const totalSize = reader.readU32();
+  const offset = reader.readU32();
+  const data = reader.readBytes(SAVE_DATA_CHUNK_BYTES);
+  return {
+    frame,
+    kind,
+    reservedNonZero: r0 !== 0 || r1 !== 0 || r2 !== 0,
+    totalSize,
+    offset,
+    data,
+  };
+}
+
+interface RawRemixSettingsChunk {
+  readonly kind: number;
+  readonly captureSource: number;
+  readonly reservedNonZero: boolean;
+  readonly totalCount: number;
+  readonly offset: number;
+  readonly data: readonly number[];
+}
+
+function parseRemixSettingsChunk(reader: BinaryReader): RawRemixSettingsChunk {
+  const kind = reader.readU8();
+  const captureSource = reader.readU8();
+  const r0 = reader.readU8();
+  const r1 = reader.readU8();
+  const totalCount = reader.readU32();
+  const offset = reader.readU32();
+  const data: number[] = new Array<number>(REMIX_SETTINGS_CHUNK_ELEMENTS);
+  for (let i = 0; i < REMIX_SETTINGS_CHUNK_ELEMENTS; i++) {
+    data[i] = reader.readU32();
+  }
+  return {
+    kind,
+    captureSource,
+    reservedNonZero: r0 !== 0 || r1 !== 0,
+    totalCount,
+    offset,
+    data,
+  };
+}
+
 /**
  * `declaredSize` is this file's own EventPayloads size for MatchSettings:
  * trailing fields added across schema 3 / family v1 (75 bytes: rngSeed +
- * Remix toggles), family v2 (76 bytes: teamAttack), and family v3/v4
- * (87 bytes: sceneSeed*) are only read when `declaredSize` includes them, so
- * older files parse without inventing absent fields.
+ * Remix toggles), family v2 (76 bytes: teamAttack), family v3/v4 (87 bytes:
+ * sceneSeed*), and family v5 (99 bytes: sceneFrameCounter + itemToggles) are
+ * only read when `declaredSize` includes them, so older files parse without
+ * inventing absent fields.
  */
 function parseMatchSettings(
   reader: BinaryReader,
@@ -253,12 +356,23 @@ function parseMatchSettings(
   const sceneSeedValid = reader.readU8() !== 0;
   const sceneSeedDraws = reader.readU16();
   const sceneSeedPrev = reader.readI32();
-  return {
+  const withSceneSeed: MatchSettings = {
     ...withTeamAttack,
     sceneSeed,
     sceneSeedValid,
     sceneSeedDraws,
     sceneSeedPrev,
+  };
+  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V5) {
+    return withSceneSeed;
+  }
+
+  const sceneFrameCounter = reader.readU32();
+  const itemToggles = reader.readBigU64();
+  return {
+    ...withSceneSeed,
+    sceneFrameCounter,
+    itemToggles,
   };
 }
 
@@ -545,7 +659,12 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   const reader = new BinaryReader(eventBytes);
 
   let matchStart: MatchStart | undefined;
+  let sessionSettings: SessionSettings | null = null;
+  const cheatCodes: CheatCode[] = [];
+  let hasCheatCodeData: boolean;
+  let hasSaveData: boolean;
   let matchSettings: MatchSettings | null = null;
+  let hasRemixSettings: boolean;
   let matchEnd: MatchEnd | undefined;
   let matchResult: MatchResult | null = null;
   let hasPauseData: boolean;
@@ -554,6 +673,86 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   const hazardFlagsByFrame = new Map<number, number>();
   const rngSeedByFrame = new Map<number, number>();
   const pauseEventsByAfterFrame = new Map<number, Map<number, PauseFrame[]>>();
+
+  // SaveData (0x0E) chunk reassembly state (§4.6)
+  interface ActiveSaveRun {
+    readonly key: string;
+    readonly frame: number;
+    readonly kind: number;
+    readonly totalSize: number;
+    readonly expectedChunks: number;
+    readonly chunks: Uint8Array[];
+    valid: boolean;
+  }
+  const saveGroups: SaveDataGroup[] = [];
+  const seenSaveKeys = new Set<string>();
+  const invalidSaveKinds = new Set<number>();
+  let activeSaveRun: ActiveSaveRun | null = null;
+
+  const finalizeActiveSaveRun = (): void => {
+    if (!activeSaveRun) return;
+    const run = activeSaveRun;
+    activeSaveRun = null;
+    if (
+      !run.valid ||
+      run.chunks.length !== run.expectedChunks ||
+      invalidSaveKinds.has(run.kind)
+    ) {
+      invalidSaveKinds.add(run.kind);
+      return;
+    }
+    const data = new Uint8Array(run.totalSize);
+    for (let i = 0; i < run.chunks.length; i++) {
+      data.set(run.chunks[i]!, i * SAVE_DATA_CHUNK_BYTES);
+    }
+    saveGroups.push({ frame: run.frame, kind: run.kind, data });
+  };
+
+  // RemixSettings (0x0F) chunk reassembly state (§5.8)
+  interface ActiveRemixRun {
+    readonly kind: number;
+    readonly captureSource: number;
+    readonly totalCount: number;
+    readonly expectedChunks: number;
+    readonly chunks: number[][];
+    valid: boolean;
+  }
+  interface AssembledRemixKind {
+    readonly values: readonly number[];
+    readonly totalCount: number;
+    readonly captureSource: number;
+  }
+  const assembledRemixKinds = new Map<number, AssembledRemixKind>();
+  const seenRemixKinds = new Set<number>();
+  const malformedRemixKinds = new Set<number>();
+  let sawKnownRemixSettings = false;
+  let activeRemixRun: ActiveRemixRun | null = null;
+
+  const finalizeActiveRemixRun = (): void => {
+    if (!activeRemixRun) return;
+    const run = activeRemixRun;
+    activeRemixRun = null;
+    if (
+      !run.valid ||
+      run.chunks.length !== run.expectedChunks ||
+      malformedRemixKinds.has(run.kind)
+    ) {
+      malformedRemixKinds.add(run.kind);
+      assembledRemixKinds.delete(run.kind);
+      return;
+    }
+    const values: number[] = [];
+    for (const chunk of run.chunks) {
+      for (let i = 0; i < chunk.length; i++) {
+        values.push(chunk[i]!);
+      }
+    }
+    assembledRemixKinds.set(run.kind, {
+      values,
+      totalCount: run.totalCount,
+      captureSource: run.captureSource,
+    });
+  };
 
   const entryFor = (
     frameNumber: number,
@@ -581,7 +780,10 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
       );
     }
     const declaredSizes = parseEventPayloads(reader);
+    hasCheatCodeData = declaredSizes.has(EventCode.CheatCode);
+    hasSaveData = declaredSizes.has(EventCode.SaveData);
     hasPauseData = isSmash64 && declaredSizes.has(EventCode.PauseFrame);
+    hasRemixSettings = isSmash64 && declaredSizes.has(EventCode.RemixSettings);
 
     const skipUnknownEvent = (code: number): void => {
       const size = declaredSizes.get(code);
@@ -593,8 +795,42 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
       reader.skip(size);
     };
 
+    const isKnownSaveKind = (kind: number): boolean =>
+      kind >= SaveDataKind.Eeprom && kind <= SaveDataKind.ControllerPak4;
+
+    const isKnownRemixKind = (kind: number): boolean =>
+      kind === RemixSettingsKind.Toggles ||
+      kind === RemixSettingsKind.CssDebugMenu ||
+      kind === RemixSettingsKind.ModeGlobals;
+
+    const hasZeroSavePadding = (
+      data: Uint8Array,
+      validLen: number,
+    ): boolean => {
+      for (let i = validLen; i < SAVE_DATA_CHUNK_BYTES; i++) {
+        if (data[i] !== 0) return false;
+      }
+      return true;
+    };
+
+    const hasZeroRemixPadding = (
+      data: readonly number[],
+      validLen: number,
+    ): boolean => {
+      for (let i = validLen; i < REMIX_SETTINGS_CHUNK_ELEMENTS; i++) {
+        if (data[i] !== 0) return false;
+      }
+      return true;
+    };
+
     while (reader.hasMore()) {
       const code = reader.readU8();
+      if (code !== EventCode.SaveData) {
+        finalizeActiveSaveRun();
+      }
+      if (code !== EventCode.RemixSettings) {
+        finalizeActiveRemixRun();
+      }
       switch (code) {
         case EventCode.MatchStart:
           matchStart = readKnownPayload(
@@ -607,6 +843,106 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
             parseMatchStart,
           );
           break;
+        case EventCode.SessionSettings: {
+          const sessionSettingsSize = requireDeclaredSize(
+            declaredSizes,
+            EventCode.SessionSettings,
+            "SessionSettings",
+          );
+          sessionSettings = readKnownPayload(reader, sessionSettingsSize, (r) =>
+            parseSessionSettings(r, hasSaveData),
+          );
+          break;
+        }
+        case EventCode.CheatCode: {
+          const cheat = readKnownPayload(
+            reader,
+            requireDeclaredSize(
+              declaredSizes,
+              EventCode.CheatCode,
+              "CheatCode",
+            ),
+            parseCheatCode,
+          );
+          cheatCodes.push(cheat);
+          break;
+        }
+        case EventCode.SaveData: {
+          const chunk = readKnownPayload(
+            reader,
+            requireDeclaredSize(declaredSizes, EventCode.SaveData, "SaveData"),
+            parseSaveDataChunk,
+          );
+          if (!isKnownSaveKind(chunk.kind)) {
+            finalizeActiveSaveRun();
+            break;
+          }
+          const key = `${chunk.frame}:${chunk.kind}`;
+          if (activeSaveRun !== null && activeSaveRun.key !== key) {
+            finalizeActiveSaveRun();
+          }
+          if (activeSaveRun === null) {
+            if (seenSaveKeys.has(key)) {
+              invalidSaveKinds.add(chunk.kind);
+              break;
+            }
+            seenSaveKeys.add(key);
+            const expectedChunks =
+              chunk.totalSize === 0
+                ? 1
+                : Math.ceil(chunk.totalSize / SAVE_DATA_CHUNK_BYTES);
+            const validLen =
+              chunk.totalSize === 0
+                ? 0
+                : Math.min(SAVE_DATA_CHUNK_BYTES, chunk.totalSize);
+            const valid =
+              !chunk.reservedNonZero &&
+              chunk.offset === 0 &&
+              hasZeroSavePadding(chunk.data, validLen);
+            activeSaveRun = {
+              key,
+              frame: chunk.frame,
+              kind: chunk.kind,
+              totalSize: chunk.totalSize,
+              expectedChunks,
+              chunks: valid
+                ? [new Uint8Array(chunk.data.subarray(0, validLen))]
+                : [],
+              valid,
+            };
+            if (!valid) {
+              invalidSaveKinds.add(chunk.kind);
+            }
+          } else {
+            if (!activeSaveRun.valid) {
+              break;
+            }
+            const expectedOffset =
+              activeSaveRun.chunks.length * SAVE_DATA_CHUNK_BYTES;
+            const validLen =
+              chunk.totalSize === 0
+                ? 0
+                : Math.min(
+                    SAVE_DATA_CHUNK_BYTES,
+                    Math.max(0, chunk.totalSize - chunk.offset),
+                  );
+            const valid =
+              !chunk.reservedNonZero &&
+              chunk.totalSize === activeSaveRun.totalSize &&
+              activeSaveRun.chunks.length < activeSaveRun.expectedChunks &&
+              chunk.offset === expectedOffset &&
+              hasZeroSavePadding(chunk.data, validLen);
+            if (valid) {
+              activeSaveRun.chunks.push(
+                new Uint8Array(chunk.data.subarray(0, validLen)),
+              );
+            } else {
+              activeSaveRun.valid = false;
+              invalidSaveKinds.add(chunk.kind);
+            }
+          }
+          break;
+        }
         case EventCode.InputFrame: {
           const input = readKnownPayload(
             reader,
@@ -751,11 +1087,94 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
           events.push(pf);
           break;
         }
+        case EventCode.RemixSettings: {
+          if (!isSmash64) {
+            skipUnknownEvent(code);
+            break;
+          }
+          const chunk = readKnownPayload(
+            reader,
+            requireDeclaredSize(
+              declaredSizes,
+              EventCode.RemixSettings,
+              "RemixSettings",
+            ),
+            parseRemixSettingsChunk,
+          );
+          if (!isKnownRemixKind(chunk.kind)) {
+            finalizeActiveRemixRun();
+            break;
+          }
+          sawKnownRemixSettings = true;
+          if (activeRemixRun !== null && activeRemixRun.kind !== chunk.kind) {
+            finalizeActiveRemixRun();
+          }
+          if (activeRemixRun === null) {
+            if (seenRemixKinds.has(chunk.kind)) {
+              malformedRemixKinds.add(chunk.kind);
+              assembledRemixKinds.delete(chunk.kind);
+              break;
+            }
+            seenRemixKinds.add(chunk.kind);
+            const expectedChunks =
+              chunk.totalCount === 0
+                ? 1
+                : Math.ceil(chunk.totalCount / REMIX_SETTINGS_CHUNK_ELEMENTS);
+            const validLen =
+              chunk.totalCount === 0
+                ? 0
+                : Math.min(REMIX_SETTINGS_CHUNK_ELEMENTS, chunk.totalCount);
+            const valid =
+              !chunk.reservedNonZero &&
+              chunk.offset === 0 &&
+              hasZeroRemixPadding(chunk.data, validLen);
+            activeRemixRun = {
+              kind: chunk.kind,
+              captureSource: chunk.captureSource,
+              totalCount: chunk.totalCount,
+              expectedChunks,
+              chunks: valid ? [chunk.data.slice(0, validLen)] : [],
+              valid,
+            };
+            if (!valid) {
+              malformedRemixKinds.add(chunk.kind);
+            }
+          } else {
+            if (!activeRemixRun.valid) {
+              break;
+            }
+            const expectedOffset =
+              activeRemixRun.chunks.length * REMIX_SETTINGS_CHUNK_ELEMENTS;
+            const validLen =
+              chunk.totalCount === 0
+                ? 0
+                : Math.min(
+                    REMIX_SETTINGS_CHUNK_ELEMENTS,
+                    Math.max(0, chunk.totalCount - chunk.offset),
+                  );
+            const valid =
+              !chunk.reservedNonZero &&
+              chunk.totalCount === activeRemixRun.totalCount &&
+              chunk.captureSource === activeRemixRun.captureSource &&
+              activeRemixRun.chunks.length < activeRemixRun.expectedChunks &&
+              chunk.offset === expectedOffset &&
+              hasZeroRemixPadding(chunk.data, validLen);
+            if (valid) {
+              activeRemixRun.chunks.push(chunk.data.slice(0, validLen));
+            } else {
+              activeRemixRun.valid = false;
+              malformedRemixKinds.add(chunk.kind);
+            }
+          }
+          break;
+        }
         default:
           skipUnknownEvent(code);
           break;
       }
     }
+    finalizeActiveSaveRun();
+    finalizeActiveRemixRun();
   } catch (err) {
     if (err instanceof ReplayParseError) throw err;
     throw new ReplayParseError(
@@ -870,10 +1289,43 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     }
   }
 
+  const saveData: SaveDataGroup[] = saveGroups.filter(
+    (g) => !invalidSaveKinds.has(g.kind),
+  );
+  const malformedSaveDataKinds: readonly number[] = [...invalidSaveKinds].sort(
+    (a, b) => a - b,
+  );
+
+  let remixSettings: RemixSettingsData | null = null;
+  if (sawKnownRemixSettings) {
+    const kind0 = assembledRemixKinds.get(RemixSettingsKind.Toggles);
+    const kind1 = assembledRemixKinds.get(RemixSettingsKind.CssDebugMenu);
+    const kind2 = assembledRemixKinds.get(RemixSettingsKind.ModeGlobals);
+    remixSettings = {
+      // Per docs/RMGR_SPEC.md §5.8, kind 0 with totalCount === 0 means "unknown"
+      // (not an empty list); preserve captureSource while storing toggles: null.
+      toggles: kind0 && kind0.totalCount > 0 ? kind0.values : null,
+      togglesCaptureSource: kind0 ? kind0.captureSource : null,
+      cssDebugMenu: kind1 ? kind1.values : null,
+      cssDebugMenuCaptureSource: kind1 ? kind1.captureSource : null,
+      modeGlobals: kind2 ? kind2.values : null,
+      modeGlobalsCaptureSource: kind2 ? kind2.captureSource : null,
+      malformedKinds: [...malformedRemixKinds].sort((a, b) => a - b),
+    };
+  }
+
   return {
     header,
     matchStart,
+    sessionSettings,
+    cheatCodes,
+    hasCheatCodeData,
+    saveData,
+    hasSaveData,
+    malformedSaveDataKinds,
     matchSettings,
+    remixSettings,
+    hasRemixSettings,
     frames,
     countdownFrames,
     pauses,

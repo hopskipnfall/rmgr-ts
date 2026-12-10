@@ -22,7 +22,7 @@ import {
 
 const FIXTURE_GOOD_NAME = "SmashRemix2.0.1";
 const FIXTURE_CLIENT_NAME = "RMG-K v0.9.16";
-const FIXTURE_FAMILY_VERSION = SMASH_64_FAMILY_VERSION;
+const FIXTURE_FAMILY_VERSION = 4;
 const FIXTURE_RECORDED_AT_EPOCH_MILLIS = 1_766_000_000_000;
 
 /**
@@ -588,14 +588,31 @@ describe("serializeReplay wire format", () => {
     expect(bytes.byteLength).toBeGreaterThan(HEADER_SIZE);
   });
 
-  it("writes familyVersion 4 for smash64 with v4 data, 3 for smash64 without v4 data (without 0x0D), and 0 for core-only files", async () => {
+  it("writes familyVersion 5 for smash64 with v5 data, 4 for v4 data, 3 without v4/v5 data, and 0 for core-only files", async () => {
+    const smashV5Bytes = await serializeReplay(
+      makeReplay({
+        hasRemixSettings: true,
+        matchSettings: {
+          ...FIXTURE.matchSettings!,
+          sceneFrameCounter: 707,
+          itemToggles: 0x0000_0001_000f_1234n,
+        },
+      }),
+    );
+    const smashV5View = new DataView(
+      smashV5Bytes.buffer,
+      smashV5Bytes.byteOffset,
+      HEADER_SIZE,
+    );
+    expect(smashV5View.getUint16(0x05, true)).toBe(SMASH_64_FAMILY_VERSION);
+
     const smashV4Bytes = await serializeReplay(FIXTURE);
     const smashV4View = new DataView(
       smashV4Bytes.buffer,
       smashV4Bytes.byteOffset,
       HEADER_SIZE,
     );
-    expect(smashV4View.getUint16(0x05, true)).toBe(SMASH_64_FAMILY_VERSION);
+    expect(smashV4View.getUint16(0x05, true)).toBe(4);
 
     const smashV3Bytes = await serializeReplay(makeReplay());
     const smashV3View = new DataView(
@@ -951,5 +968,452 @@ describe("serializeReplay wire format", () => {
     );
     expect(decompressed[0]).toBe(0x01); // EventPayloads
     expect(decompressed[1]).toBe(3); // MatchStart, InputFrame, MatchEnd only
+  });
+
+  it("matches docs/RMGR_SPEC.md byte-for-byte for a familyVersion 5 fixture with SessionSettings, CheatCode, SaveData, MatchSettings (99 B), and RemixSettings (0x0F)", async () => {
+    const saveBytes = new Uint8Array(260);
+    saveBytes[0] = 0x53;
+    saveBytes[1] = 0x52;
+    saveBytes[256] = 0xaa;
+    saveBytes[259] = 0xbb;
+
+    const v5Fixture: SerializableReplay = {
+      gameFamily: SMASH_64_FAMILY,
+      goodName: FIXTURE_GOOD_NAME,
+      clientName: FIXTURE_CLIENT_NAME,
+      recordedAtEpochMillis: FIXTURE_RECORDED_AT_EPOCH_MILLIS,
+      matchStart: {
+        playerNames: ["Alice", "Bob", "", ""],
+        slotType: ["human", "human", "empty", "empty"],
+      },
+      sessionSettings: {
+        countPerOp: 1,
+        countPerOpDenomPot: 0,
+        siDmaDuration: -1,
+        expansionPak: true,
+        saveType: 2,
+        randomizeInterrupt: false,
+        saveSource: 1,
+      },
+      cheatCodes: [
+        { frame: 0, cheatIndex: 0, address: 0x800a4ad0, value: 0x00000016 },
+      ],
+      saveData: [{ frame: 0, kind: 1, data: saveBytes }],
+      matchSettings: {
+        ...FIXTURE.matchSettings!,
+        sceneFrameCounter: 707,
+        itemToggles: 0x0000_0001_000f_1234n,
+      },
+      remixSettings: {
+        toggles: [11, 22],
+        togglesCaptureSource: 0,
+        cssDebugMenu: [5, 0, 0, 0],
+        cssDebugMenuCaptureSource: 0,
+        modeGlobals: [0x00f7, 3],
+        modeGlobalsCaptureSource: 0,
+        malformedKinds: [],
+      },
+      frames: [makeFrame(0, [0])],
+      matchEnd: { finalFrame: 0, endReason: "normal" },
+      matchResult: { placements: [2, -1, -1, -1] },
+    };
+
+    const actual = await serializeReplay(v5Fixture);
+    const headerView = new DataView(
+      actual.buffer,
+      actual.byteOffset,
+      HEADER_SIZE,
+    );
+    expect(headerView.getUint16(0x05, true)).toBe(5);
+    const compLen = headerView.getUint32(0x84, true);
+    const decompressed = await inflate(
+      actual.subarray(HEADER_SIZE, HEADER_SIZE + compLen),
+    );
+
+    // Independently construct expected bytes using DataView from spec offsets
+    const EXPECTED_SIZE =
+      2 +
+      14 * 3 /* EventPayloads: 6 core + 8 smash64 */ +
+      (1 + 132) /* MatchStart */ +
+      (1 + 16) /* SessionSettings */ +
+      (1 + 14) /* CheatCode */ +
+      2 * (1 + 272) /* SaveData: 260 bytes -> 2 chunks */ +
+      (1 + 99) /* MatchSettings (fv5) */ +
+      3 * (1 + 268) /* RemixSettings: kinds 0, 1, 2 (1 chunk each) */ +
+      (1 + 9) /* InputFrame */ +
+      (1 + 71) /* StateFrame */ +
+      (1 + 5) /* MatchEnd */ +
+      (1 + 4); /* MatchResult */
+
+    expect(decompressed.byteLength).toBe(EXPECTED_SIZE);
+
+    const view = new DataView(
+      decompressed.buffer,
+      decompressed.byteOffset,
+      decompressed.byteLength,
+    );
+    let o = 0;
+
+    // EventPayloads (0x01): 14 entries
+    expect(view.getUint8(o++)).toBe(0x01);
+    expect(view.getUint8(o++)).toBe(14);
+    const declared = new Map<number, number>();
+    for (let i = 0; i < 14; i++) {
+      const code = view.getUint8(o++);
+      const size = view.getUint16(o, true);
+      o += 2;
+      declared.set(code, size);
+    }
+    expect(declared.get(0x0a)).toBe(16);
+    expect(declared.get(0x0b)).toBe(14);
+    expect(declared.get(0x0e)).toBe(272);
+    expect(declared.get(0x08)).toBe(99);
+    expect(declared.get(0x0f)).toBe(268);
+
+    // MatchStart (0x02)
+    expect(view.getUint8(o)).toBe(0x02);
+    o += 1 + 132;
+
+    // SessionSettings (0x0A) immediately after MatchStart
+    expect(view.getUint8(o++)).toBe(0x0a);
+    expect(view.getUint32(o, true)).toBe(1); // countPerOp
+    expect(view.getUint32(o + 4, true)).toBe(0); // countPerOpDenomPot
+    expect(view.getInt32(o + 8, true)).toBe(-1); // siDmaDuration
+    expect(view.getUint8(o + 12)).toBe(1); // expansionPak
+    expect(view.getUint8(o + 13)).toBe(2); // saveType
+    expect(view.getUint8(o + 14)).toBe(0); // randomizeInterrupt
+    expect(view.getUint8(o + 15)).toBe(1); // saveSource
+    o += 16;
+
+    // CheatCode (0x0B)
+    expect(view.getUint8(o++)).toBe(0x0b);
+    expect(view.getInt32(o, true)).toBe(0);
+    expect(view.getUint16(o + 4, true)).toBe(0);
+    expect(view.getUint32(o + 6, true)).toBe(0x800a4ad0);
+    expect(view.getUint32(o + 10, true)).toBe(0x00000016);
+    o += 14;
+
+    // SaveData (0x0E) chunk 0 (offset 0) and chunk 1 (offset 256)
+    expect(view.getUint8(o++)).toBe(0x0e);
+    expect(view.getInt32(o, true)).toBe(0); // frame
+    expect(view.getUint8(o + 4)).toBe(1); // kind = SRAM
+    expect(view.getUint32(o + 8, true)).toBe(260); // totalSize
+    expect(view.getUint32(o + 12, true)).toBe(0); // offset
+    expect(decompressed[o + 16]).toBe(0x53);
+    expect(decompressed[o + 17]).toBe(0x52);
+    o += 272;
+
+    expect(view.getUint8(o++)).toBe(0x0e);
+    expect(view.getUint32(o + 8, true)).toBe(260); // totalSize
+    expect(view.getUint32(o + 12, true)).toBe(256); // offset
+    expect(decompressed[o + 16]).toBe(0xaa);
+    expect(decompressed[o + 19]).toBe(0xbb);
+    // Remaining 252 bytes zero-padded
+    expect(decompressed.subarray(o + 20, o + 272).every((b) => b === 0)).toBe(
+      true,
+    );
+    o += 272;
+
+    // MatchSettings (0x08), 99 bytes
+    expect(view.getUint8(o++)).toBe(0x08);
+    expect(view.getUint32(o + 0x57, true)).toBe(707); // sceneFrameCounter
+    expect(view.getBigUint64(o + 0x5b, true)).toBe(0x0000_0001_000f_1234n); // itemToggles
+    o += 99;
+
+    // RemixSettings (0x0F) kinds 0, 1, 2 directly after MatchSettings
+    const expectedKinds: Array<[number, number[]]> = [
+      [0, [11, 22]],
+      [1, [5, 0, 0, 0]],
+      [2, [0x00f7, 3]],
+    ];
+    for (const [kind, vals] of expectedKinds) {
+      expect(view.getUint8(o++)).toBe(0x0f);
+      expect(view.getUint8(o)).toBe(kind);
+      expect(view.getUint8(o + 1)).toBe(0); // captureSource
+      expect(view.getUint8(o + 2)).toBe(0); // reserved[0]
+      expect(view.getUint8(o + 3)).toBe(0); // reserved[1]
+      expect(view.getUint32(o + 4, true)).toBe(vals.length); // totalCount
+      expect(view.getUint32(o + 8, true)).toBe(0); // offset
+      for (let i = 0; i < 64; i++) {
+        expect(view.getUint32(o + 12 + i * 4, true)).toBe(vals[i] ?? 0);
+      }
+      o += 268;
+    }
+
+    // InputFrame immediately follows RemixSettings
+    expect(view.getUint8(o)).toBe(0x03);
+  });
+
+  it("rejects contradictory v5/core flags, malformed RemixSettings kind 1/2, SessionSettings range errors, and invalid itemToggles types", async () => {
+    await expect(
+      serializeReplay(
+        makeReplay({
+          hasCheatCodeData: false,
+          cheatCodes: [
+            { frame: 0, cheatIndex: 0, address: 0x80000000, value: 1 },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/hasCheatCodeData to false/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          hasSaveData: false,
+          saveData: [{ frame: 0, kind: 1, data: new Uint8Array([1]) }],
+        }),
+      ),
+    ).rejects.toThrow(/hasSaveData to false/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          hasRemixSettings: false,
+          matchSettings: {
+            ...FIXTURE.matchSettings!,
+            sceneFrameCounter: 10,
+          },
+        }),
+      ),
+    ).rejects.toThrow(/hasRemixSettings to false/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          hasPauseData: false,
+          hasRemixSettings: true,
+        }),
+      ),
+    ).rejects.toThrow(/hasPauseData to false/);
+
+    // SessionSettings legacy vs modern conflicts
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: {
+            countPerOp: 1,
+            countPerOpDenomPot: 0,
+            siDmaDuration: -1,
+            expansionPak: true,
+            saveType: 2,
+            randomizeInterrupt: false,
+            saveSource: 1,
+            legacySaveLoadingDisabled: true,
+          },
+        }),
+      ),
+    ).rejects.toThrow(/both saveSource and legacySaveLoadingDisabled/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: {
+            countPerOp: 1,
+            countPerOpDenomPot: 0,
+            siDmaDuration: -1,
+            expansionPak: true,
+            saveType: 2,
+            randomizeInterrupt: false,
+            legacySaveLoadingDisabled: true,
+          },
+          hasSaveData: true,
+        }),
+      ),
+    ).rejects.toThrow(
+      /legacySaveLoadingDisabled cannot be combined with SaveData/,
+    );
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: {
+            countPerOp: 1,
+            countPerOpDenomPot: 0,
+            siDmaDuration: -1,
+            expansionPak: true,
+            saveType: 2,
+            randomizeInterrupt: false,
+            saveSource: 0,
+          },
+          hasSaveData: false,
+        }),
+      ),
+    ).rejects.toThrow(
+      /hasSaveData to false when writing non-legacy SessionSettings/,
+    );
+
+    // SessionSettings range checks
+    const baseSession = {
+      countPerOp: 1,
+      countPerOpDenomPot: 0,
+      siDmaDuration: -1,
+      expansionPak: true,
+      saveType: 2,
+      randomizeInterrupt: false,
+      saveSource: 0,
+    };
+    await expect(
+      serializeReplay(
+        makeReplay({ sessionSettings: { ...baseSession, countPerOp: -1 } }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.countPerOp/);
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: {
+            ...baseSession,
+            countPerOpDenomPot: 0x1_0000_0000,
+          },
+        }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.countPerOpDenomPot/);
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: { ...baseSession, siDmaDuration: 0x8000_0000 },
+        }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.siDmaDuration/);
+    await expect(
+      serializeReplay(
+        makeReplay({ sessionSettings: { ...baseSession, saveType: 256 } }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.saveType/);
+    await expect(
+      serializeReplay(
+        makeReplay({ sessionSettings: { ...baseSession, saveSource: -1 } }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.saveSource/);
+
+    // Malformed RemixSettings kind 1 or kind 2 refuses to serialize
+    await expect(
+      serializeReplay(
+        makeReplay({
+          remixSettings: {
+            toggles: null,
+            togglesCaptureSource: null,
+            cssDebugMenu: null,
+            cssDebugMenuCaptureSource: null,
+            modeGlobals: [0x00f7],
+            modeGlobalsCaptureSource: 0,
+            malformedKinds: [1],
+          },
+        }),
+      ),
+    ).rejects.toThrow(
+      /refusing to serialize RemixSettings with malformed kind\(s\) \[1\]/,
+    );
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          remixSettings: {
+            toggles: null,
+            togglesCaptureSource: null,
+            cssDebugMenu: null,
+            cssDebugMenuCaptureSource: null,
+            modeGlobals: null,
+            modeGlobalsCaptureSource: null,
+            malformedKinds: [1, 2],
+          },
+        }),
+      ),
+    ).rejects.toThrow(
+      /refusing to serialize RemixSettings with malformed kind\(s\) \[1, 2\]/,
+    );
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          saveData: [{ frame: 0, kind: 9, data: new Uint8Array([1]) }],
+        }),
+      ),
+    ).rejects.toThrow(/invalid SaveDataGroup\.kind/);
+
+    // itemToggles runtime type check (non-bigint) and range checks
+    await expect(
+      serializeReplay(
+        makeReplay({
+          matchSettings: {
+            ...FIXTURE.matchSettings!,
+            itemToggles: 123 as unknown as bigint,
+          },
+        }),
+      ),
+    ).rejects.toThrow(TypeError);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          matchSettings: {
+            ...FIXTURE.matchSettings!,
+            itemToggles: -1n,
+          },
+        }),
+      ),
+    ).rejects.toThrow(RangeError);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          matchSettings: {
+            ...FIXTURE.matchSettings!,
+            itemToggles: 0x1_0000_0000_0000_0000n,
+          },
+        }),
+      ),
+    ).rejects.toThrow(RangeError);
+  });
+
+  it("always declares SaveData (0x0E) for modern SessionSettings even with zero SaveData events, and omits 0x0E for legacy saveLoadingDisabled", async () => {
+    const readDeclaredCodes = async (
+      bytes: Uint8Array,
+    ): Promise<Set<number>> => {
+      const hv = new DataView(bytes.buffer, bytes.byteOffset, HEADER_SIZE);
+      const compLen = hv.getUint32(0x84, true);
+      const ev = await inflate(
+        bytes.subarray(HEADER_SIZE, HEADER_SIZE + compLen),
+      );
+      const count = ev[1]!;
+      const codes = new Set<number>();
+      for (let i = 0; i < count; i++) {
+        codes.add(ev[2 + i * 3]!);
+      }
+      return codes;
+    };
+
+    const modernBytes = await serializeReplay(
+      makeCoreOnlyReplay({
+        sessionSettings: {
+          countPerOp: 1,
+          countPerOpDenomPot: 0,
+          siDmaDuration: -1,
+          expansionPak: true,
+          saveType: 2,
+          randomizeInterrupt: false,
+          saveSource: 1,
+        },
+      }),
+    );
+    const modernCodes = await readDeclaredCodes(modernBytes);
+    expect(modernCodes.has(0x0a)).toBe(true);
+    expect(modernCodes.has(0x0e)).toBe(true);
+
+    const legacyBytes = await serializeReplay(
+      makeCoreOnlyReplay({
+        sessionSettings: {
+          countPerOp: 1,
+          countPerOpDenomPot: 0,
+          siDmaDuration: -1,
+          expansionPak: true,
+          saveType: 2,
+          randomizeInterrupt: false,
+          legacySaveLoadingDisabled: true,
+        },
+      }),
+    );
+    const legacyCodes = await readDeclaredCodes(legacyBytes);
+    expect(legacyCodes.has(0x0a)).toBe(true);
+    expect(legacyCodes.has(0x0e)).toBe(false);
   });
 });
