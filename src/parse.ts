@@ -2,13 +2,13 @@ import { BinaryReader } from "./binary.js";
 import { inflate } from "./compression.js";
 import {
   CLIENT_NAME_WIDTH,
-  EVENT_PAYLOAD_SIZES,
   EventCode,
   FORMAT_VERSION,
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
   ITEM_UPDATE_SIZE_WITHOUT_SCALE,
+  MATCH_SETTINGS_SIZE_FAMILY_V1,
   MAGIC,
   MIN_READABLE_FORMAT_VERSION,
   PLAYER_NAME_WIDTH,
@@ -145,9 +145,9 @@ function parseMatchStart(reader: BinaryReader): MatchStart {
 
 /**
  * `declaredSize` is this file's own EventPayloads size for MatchSettings:
- * the trailing rngSeed/gameplaySettings/stageSettings (recorder schema 3+)
- * are only read when it includes them, so schema-1/2 files (32 bytes)
- * parse exactly as before, with none of them.
+ * the trailing rngSeed/gameplaySettings/stageSettings (recorder schema 3+,
+ * smash64 family v1+) and teamAttack (smash64 family v2+) are only read when
+ * it includes them, so older files parse exactly as before, without them.
  */
 function parseMatchSettings(
   reader: BinaryReader,
@@ -184,7 +184,7 @@ function parseMatchSettings(
     portHandicap,
     portCpuLevel,
   };
-  if (declaredSize < EVENT_PAYLOAD_SIZES[EventCode.MatchSettings]) return base;
+  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V1) return base;
 
   const rngSeed = reader.readI32();
   const gameplaySettings: RemixGameplaySettings = {
@@ -231,7 +231,17 @@ function parseMatchSettings(
     yoshiIslandCloudAnims: reader.readU8(),
   };
 
-  return { ...base, rngSeed, gameplaySettings, stageSettings };
+  const withRemixSettings = {
+    ...base,
+    rngSeed,
+    gameplaySettings,
+    stageSettings,
+  };
+  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V1 + 1)
+    return withRemixSettings;
+
+  const teamAttack = reader.readU8() !== 0;
+  return { ...withRemixSettings, teamAttack };
 }
 
 function parseInputFrame(reader: BinaryReader): InputFrame {
@@ -246,7 +256,7 @@ function parseInputFrame(reader: BinaryReader): InputFrame {
 /**
  * `declaredSize` is this file's own EventPayloads size for StateFrame: the
  * trailing scaleX/scaleY/characterSpecific/shieldHealth/specialHitStatus/
- * knockbackResist fields (v5 recorder schema 2+, v6 smash64 family v1) are
+ * knockbackResist fields (v5 recorder schema 2+, v6 smash64 family v1+) are
  * only read when it includes them, so legacy v5 schema-1 files (50 bytes)
  * parse without them.
  */
@@ -323,7 +333,7 @@ function parseMatchResult(reader: BinaryReader): MatchResult {
 
 /**
  * `declaredSize` is this file's own EventPayloads size for ItemUpdate: the
- * trailing scaleX/scaleY (v5 recorder schema 2+, v6 smash64 family v1) are
+ * trailing scaleX/scaleY (v5 recorder schema 2+, v6 smash64 family v1+) are
  * only read when it includes them, so legacy v5 schema-1 files (25 bytes)
  * parse without them.
  */

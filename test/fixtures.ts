@@ -98,6 +98,7 @@ export function makeMatchSettings(
     rngSeed: 0,
     gameplaySettings: makeGameplaySettings(),
     stageSettings: makeStageSettings(),
+    teamAttack: false,
     ...overrides,
   };
 }

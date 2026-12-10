@@ -41,7 +41,7 @@ export const PLAYER_NAME_WIDTH = 32;
 export const SMASH_64_FAMILY = "smash64";
 
 /** Current `ReplayHeader.familyVersion` for `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5). */
-export const SMASH_64_FAMILY_VERSION = 1;
+export const SMASH_64_FAMILY_VERSION = 2;
 
 export const EventCode = {
   EventPayloads: 0x01,
@@ -67,7 +67,7 @@ export type EventCode = (typeof EventCode)[keyof typeof EventCode];
 
 /**
  * The payload size (bytes, excluding the 1-byte command code) this package
- * writes for each event type in format v6 (`smash64` family version 1), and
+ * writes for each event type in format v6 (`smash64` family version 2), and
  * what it expects a v6 file's `EventPayloads` event to declare. Declared here
  * once so the reader, writer, and their tests can't drift out of sync with
  * each other.
@@ -80,14 +80,14 @@ export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
   [EventCode.MatchEnd]: 5,
   [EventCode.ItemUpdate]: 33,
   [EventCode.StageHazardUpdate]: 5,
-  [EventCode.MatchSettings]: 75,
+  [EventCode.MatchSettings]: 76,
   [EventCode.MatchResult]: 4,
 };
 
 /**
  * `ItemUpdate`'s legacy payload size (v5 recorder schema 1), ending after
  * `positionZ`. Legacy v5 files declaring this size have no `scaleX`/`scaleY`;
- * v6 `smash64` family v1 files always write the full 33-byte layout.
+ * v6 `smash64` files (family v1+) always write the full 33-byte layout.
  */
 export const ITEM_UPDATE_SIZE_WITHOUT_SCALE = 25;
 
@@ -95,7 +95,7 @@ export const ITEM_UPDATE_SIZE_WITHOUT_SCALE = 25;
  * `StateFrame`'s legacy payload size (v5 recorder schema 1), ending after
  * `comboDamage`. Legacy v5 files declaring this size have no `scaleX`/
  * `scaleY`/`characterSpecific`/`shieldHealth`/`specialHitStatus`/
- * `knockbackResist`; v6 `smash64` family v1 files always write the full
+ * `knockbackResist`; v6 `smash64` files (family v1+) always write the full
  * 71-byte layout.
  */
 export const STATE_FRAME_SIZE_SCHEMA_1 = 50;
@@ -103,10 +103,17 @@ export const STATE_FRAME_SIZE_SCHEMA_1 = 50;
 /**
  * `MatchSettings`'s legacy payload size (v5 recorder schema 1/2), ending
  * after `portCpuLevel`. Legacy v5 files declaring this size have no `rngSeed`
- * or Remix `Toggles.asm` settings; v6 `smash64` family v1 files always write
- * the full 75-byte layout.
+ * or Remix `Toggles.asm` settings; v6 `smash64` files always write at least
+ * the 75-byte family v1 layout.
  */
 export const MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS = 32;
+
+/**
+ * `MatchSettings`'s payload size in `smash64` family v1, ending after
+ * `yoshiIslandCloudAnims`. Family v1 files have no `teamAttack`; family v2
+ * files always write the full 76-byte layout.
+ */
+export const MATCH_SETTINGS_SIZE_FAMILY_V1 = 75;
 
 /** Controller button bits for `InputFrame.buttons`. */
 export const ButtonBit = {

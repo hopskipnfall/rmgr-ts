@@ -1,7 +1,12 @@
 export { parseReplay, ReplayParseError } from "./parse.js";
 export { serializeReplay } from "./serialize.js";
 export { deflate, inflate } from "./compression.js";
-export { getFrame, getPortTimeline, getSeatedPorts } from "./query.js";
+export {
+  getFrame,
+  getPortColor,
+  getPortTimeline,
+  getSeatedPorts,
+} from "./query.js";
 export type { PortFrame } from "./query.js";
 
 export {
@@ -32,6 +37,11 @@ export {
   StageId,
   STAGE_NAMES,
   STAGE_NAMES_JA,
+  TEAM_COLOR_NAMES,
+  TEAM_COLOR_NAMES_JA,
+  TEAM_NAMES,
+  TEAM_NAMES_JA,
+  teamColorForTeam,
   WPKind,
   getActionStateName,
   getCharacterActionStateNames,
