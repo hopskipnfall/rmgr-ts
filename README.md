@@ -77,10 +77,10 @@ const bytes = await serializeReplay({
   cheatCodes: replay.cheatCodes ?? [],
   hasCheatCodeData: replay.hasCheatCodeData ?? false,
   saveData: replay.saveData ?? [],
-  hasSaveDataEvent: replay.hasSaveDataEvent ?? false,
+  hasSaveData: replay.hasSaveData ?? false,
   matchSettings: replay.matchSettings,
   remixSettings: replay.remixSettings ?? null,
-  hasRemixSettingsEvent: replay.hasRemixSettingsEvent ?? false,
+  hasRemixSettings: replay.hasRemixSettings ?? false,
   frames: replay.frames,
   countdownFrames: replay.countdownFrames ?? [],
   pauses: replay.pauses ?? [],
@@ -143,7 +143,7 @@ write a `smash64` family file:
   `familyVersion` this package reads and writes) with `PauseFrame` `0x0D` and
   `RemixSettings` `0x0F` declared and the 99-byte `MatchSettings` layout
   (`sceneFrameCounter` + `itemToggles`) when the replay carries v5 data —
-  `hasRemixSettingsEvent: true`, non-null `remixSettings`,
+  `hasRemixSettings: true`, non-null `remixSettings`,
   `matchSettings.sceneFrameCounter`, or `matchSettings.itemToggles`.
 - `familyVersion` is written as `4` with `PauseFrame` `0x0D` declared and the
   87-byte `MatchSettings` layout when no v5 data is present but v4 data
@@ -153,18 +153,27 @@ write a `smash64` family file:
   re-serializing a v3 file preserves v3 semantics.
 
 Optional core events (`sessionSettings` `0x0A`, `cheatCodes` /
-`hasCheatCodeData` `0x0B`, and `saveData` / `hasSaveDataEvent` `0x0E`) are
-declared in `EventPayloads` and emitted immediately after `MatchStart` when
-present, for both `smash64` and core-only files. Consumers that rebuild a
-replay field-by-field before re-serializing must forward these fields (along
-with `countdownFrames`, `pauses`, `hasPauseData`, `remixSettings`, and
-`hasRemixSettingsEvent`) to preserve v4/v5 and core metadata. Omit
-`gameFamily`, `matchSettings`, and `matchResult` (or pass `gameFamily: ""`) to
-write a core-only (game-agnostic) file, in which case `familyVersion` is
-written as `0` and every frame's `state`/`items`/`hazardFlags` (plus
-`countdownFrames`/`pauses`/`remixSettings`) are ignored — only `input` and
-core events are written. Passing any other `gameFamily` value, or mismatching
-`gameFamily` and `matchSettings`/`matchResult`, throws.
+`hasCheatCodeData` `0x0B`, and `saveData` / `hasSaveData` `0x0E`) are declared
+in `EventPayloads` and emitted immediately after `MatchStart` when present, for
+both `smash64` and core-only files. `SessionSettings` is always 16 bytes: for
+non-legacy `sessionSettings` (when `legacySaveLoadingDisabled` is omitted),
+omitting `saveSource` defaults byte `0x0F` to `SaveSource.Own` (`0`), and
+`serializeReplay` always declares `SaveData` (`0x0E`) in `EventPayloads` (even
+when zero `SaveData` events are written) per `docs/RMGR_SPEC.md` §4.4. When
+`legacySaveLoadingDisabled` is set instead (for older files that declared
+`0x0A` without `0x0E`), `0x0E` is omitted and byte `0x0F` is written as `0` or
+`1`. If `remixSettings.malformedKinds` includes `0`, `kind 0` is serialized as
+`totalCount = 0` (the spec's invalid marker); if `malformedKinds` includes `1`
+or `2`, `serializeReplay` throws rather than silently dropping them. Consumers
+that rebuild a replay field-by-field before re-serializing must forward these
+fields (along with `countdownFrames`, `pauses`, `hasPauseData`,
+`remixSettings`, and `hasRemixSettings`) to preserve v4/v5 and core metadata.
+Omit `gameFamily`, `matchSettings`, and `matchResult` (or pass
+`gameFamily: ""`) to write a core-only (game-agnostic) file, in which case
+`familyVersion` is written as `0` and every frame's `state`/`items`/
+`hazardFlags` (plus `countdownFrames`/`pauses`/`remixSettings`) are ignored —
+only `input` and core events are written. Passing any other `gameFamily` value,
+or mismatching `gameFamily` and `matchSettings`/`matchResult`, throws.
 
 Any omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
 are zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2 (`scale = 0` means
@@ -201,10 +210,10 @@ function getRemixCssDebugMenuValue(
   item: RemixCssDebugMenuItem | number,
   port: PortIndex,
 ): number | undefined;
-function parseRemixCssDebugMenu(
+function getRemixCssDebugMenu(
   remixSettings: RemixSettingsData | null | undefined,
 ): RemixCssDebugMenu | null;
-function parseRemixModeGlobals(
+function getRemixModeGlobals(
   remixSettings: RemixSettingsData | null | undefined,
 ): RemixModeGlobals | null;
 function getRemix201Toggle(
@@ -218,21 +227,30 @@ order so `frames.length` and frame-indexed analysis stay identical across
 `familyVersion` <= 3 and 4+. Pre-match countdown frames (`frame < 0`,
 `-N..-1`) live in `replay.countdownFrames`, and pauses (`familyVersion` >= 4)
 live in `replay.pauses` (check `replay.hasPauseData` to distinguish "zero
-pauses recorded in v4+" from "pauses unknown in v3 or earlier"). From
-`familyVersion` 5, `StateFrame.hitstunCounter` is masked to `0` outside hitstun
-on all `smash64` builds (`familyVersion` <= 4 files may hold aliased
-`status_vars` bits outside hitstun; see `docs/RMGR_SPEC.md` §5.2).
-`MatchSettings` appends `sceneFrameCounter` (`u32`) and `itemToggles` (`bigint`
-`u64`: low 32 bits = `(*gSCManagerBattleState) + 0x0C`, high 32 bits = Smash
-Remix `Item.EXTENDED_ENABLED_BITMASK`), and `RemixSettings` (`0x0F`) captures
-the five saved `Toggles.asm` lists (`kind 0`, with `totalCount === 0` parsed as
-`toggles: null` = unknown), the 19 VS character-select debug menu per-port
-override arrays (`kind 1`), and 22 scalar Remix mode globals (`kind 2`, where
-`staminaTotalHp` is `HP - 1` and `parseRemixModeGlobals` also exposes
-`staminaHp`). Non-Remix `familyVersion` 5 files (vanilla NA/JP, 19XXTE) declare
-`0x0F` (`hasRemixSettingsEvent: true`) with zero events (`remixSettings: null`).
-`getFrame` is O(n); prefer iterating `replay.frames` directly in a hot loop
-over the whole file.
+pauses recorded in v4+" from "pauses unknown in v3 or earlier"). On
+`SessionSettings` (`0x0A`), byte `0x0F` is exposed as `saveSource` when
+`SaveData` (`0x0E`) is declared (`hasSaveData: true`), or as
+`legacySaveLoadingDisabled` (with `saveSource` `undefined`) when `0x0A` is
+declared without `0x0E` (`docs/RMGR_SPEC.md` §4.4). For `SaveData` (`0x0E`),
+if any chunk group for a kind is malformed, that entire kind is invalidated
+(removed from `saveData` and listed in `malformedSaveDataKinds`) so callers can
+distinguish malformed saves from unrecorded ones. From `familyVersion` 5,
+`StateFrame.hitstunCounter` is masked to `0` outside hitstun on all `smash64`
+builds (`familyVersion` <= 4 files may hold aliased `status_vars` bits outside
+hitstun; see `docs/RMGR_SPEC.md` §5.2). `MatchSettings` appends
+`sceneFrameCounter` (`u32`) and `itemToggles` (`bigint` `u64`: low 32 bits =
+`(*gSCManagerBattleState) + 0x0C`, high 32 bits = Smash Remix
+`Item.EXTENDED_ENABLED_BITMASK` — note that because `itemToggles` is a
+`bigint`, calling `JSON.stringify(replay)` directly on a `familyVersion` 5+
+replay throws `TypeError` unless a custom replacer is provided), and
+`RemixSettings` (`0x0F`) captures the five saved `Toggles.asm` lists (`kind 0`,
+with `totalCount === 0` parsed as `toggles: null` = unknown), the 19 VS
+character-select debug menu per-port override arrays (`kind 1`), and 22 scalar
+Remix mode globals (`kind 2`, where `staminaTotalHp` is `HP - 1` and
+`getRemixModeGlobals` also exposes `staminaHp`). Non-Remix `familyVersion` 5
+files (vanilla NA/JP, 19XXTE) declare `0x0F` (`hasRemixSettings: true`) with
+zero events (`remixSettings: null`). `getFrame` is O(n); prefer iterating
+`replay.frames` directly in a hot loop over the whole file.
 
 ### Types
 
@@ -244,10 +262,10 @@ replace it.
 
 - `Replay` — a fully parsed file: `header`, `matchStart`, `sessionSettings`
   (`null` if absent), `cheatCodes`, `hasCheatCodeData`, `saveData`,
-  `hasSaveDataEvent`, `matchSettings` (`null` if core-only), `remixSettings`
-  (`null` if absent or non-Remix), `hasRemixSettingsEvent`, `frames`
-  (`frame >= 0`), `countdownFrames` (`frame < 0`), `pauses`, `hasPauseData`,
-  `matchEnd`, `matchResult` (`null` if core-only).
+  `hasSaveData`, `malformedSaveDataKinds`, `matchSettings` (`null` if
+  core-only), `remixSettings` (`null` if absent or non-Remix),
+  `hasRemixSettings`, `frames` (`frame >= 0`), `countdownFrames` (`frame < 0`),
+  `pauses`, `hasPauseData`, `matchEnd`, `matchResult` (`null` if core-only).
 - `SerializableReplay` — the subset `serializeReplay` needs; you never
   construct a `header` yourself.
 - Core: `MatchStart`, `SessionSettings` (`0x0A`), `CheatCode` (`0x0B`),

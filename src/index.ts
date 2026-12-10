@@ -18,9 +18,9 @@ export {
   REMIX_2_0_1_TOGGLE_COUNT,
   REMIX_2_0_1_TOGGLE_INDEX,
   getRemix201Toggle,
+  getRemixCssDebugMenu,
   getRemixCssDebugMenuValue,
-  parseRemixCssDebugMenu,
-  parseRemixModeGlobals,
+  getRemixModeGlobals,
 } from "./remixSettings.js";
 export type { Remix201ToggleKey } from "./remixSettings.js";
 
@@ -36,7 +36,6 @@ export {
   MATCH_SETTINGS_SIZE_FAMILY_V3,
   MATCH_SETTINGS_SIZE_FAMILY_V4,
   MATCH_SETTINGS_SIZE_FAMILY_V5,
-  MATCH_SETTINGS_SIZE_FAMILY_V5_SCENE_FC,
   MIN_READABLE_FORMAT_VERSION,
   REMIX_SETTINGS_CHUNK_ELEMENTS,
   RemixCssDebugMenuItem,
@@ -44,8 +43,6 @@ export {
   RemixSettingsCaptureSource,
   RemixSettingsKind,
   SAVE_DATA_CHUNK_BYTES,
-  SESSION_SETTINGS_SIZE_V1,
-  SESSION_SETTINGS_SIZE_V2,
   SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
   SaveDataKind,

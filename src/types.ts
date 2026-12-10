@@ -60,11 +60,26 @@ export interface SessionSettings {
   readonly randomizeInterrupt: boolean;
   /**
    * Provenance of the cartridge's save memory (`SaveSource` in `constants.ts`:
-   * `0` own, `1` blank, `2` session-supplied, `3` emulator state). Present on
-   * 16-byte payloads (`docs/RMGR_SPEC.md` §4.4); omitted on older 15-byte
-   * payloads.
+   * `0` own, `1` blank, `2` session-supplied, `3` emulator state;
+   * `docs/RMGR_SPEC.md` §4.4). Present when `EventPayloads` declared
+   * `SaveData` (`0x0E`); `undefined` on legacy files that declared `0x0A`
+   * without `0x0E` (see `legacySaveLoadingDisabled`).
+   *
+   * When serializing a non-legacy `SessionSettings` (i.e. when
+   * `legacySaveLoadingDisabled` is omitted), omitting `saveSource` defaults
+   * byte `0x0F` to `SaveSource.Own` (`0`) and still declares `0x0E` in
+   * `EventPayloads`.
    */
   readonly saveSource?: number;
+  /**
+   * Legacy byte `0x0F` meaning (`saveLoadingDisabled`) for older files that
+   * declared `SessionSettings` (`0x0A`) without declaring `SaveData` (`0x0E`;
+   * `docs/RMGR_SPEC.md` §4.4). `false` = this player's own save files;
+   * `true` = blank or supplied by the session. `undefined` when `0x0E` is
+   * declared. Mutually exclusive with `saveSource` and with `SaveData` when
+   * serializing.
+   */
+  readonly legacySaveLoadingDisabled?: boolean;
 }
 
 /**
@@ -539,7 +554,13 @@ export interface RemixSettingsData {
   readonly modeGlobals: readonly number[] | null;
   /** `captureSource` of `kind 2`, or `null` when missing/malformed. */
   readonly modeGlobalsCaptureSource: number | null;
-  /** Known `RemixSettings` kinds (`0`, `1`, `2`) whose chunk groups failed validation, sorted ascending. */
+  /**
+   * Known `RemixSettings` kinds (`0`, `1`, `2`) whose chunk groups failed
+   * validation, sorted ascending. When re-serializing, `malformedKinds`
+   * containing `0` emits `kind 0` as `totalCount = 0` (the spec's invalid
+   * marker), whereas `malformedKinds` containing `1` or `2` causes
+   * `serializeReplay` to throw rather than silently dropping them to "absent".
+   */
   readonly malformedKinds: readonly number[];
 }
 
@@ -697,15 +718,25 @@ export interface Replay {
   readonly hasCheatCodeData?: boolean;
   /**
    * Reassembled `SaveData` (`0x0E`, `docs/RMGR_SPEC.md` §4.6) groups for valid
-   * known save kinds (`0`–`6`). Check `hasSaveDataEvent` to distinguish
-   * "declared" from "predates SaveData". Always populated by `parseReplay`.
+   * known save kinds (`0`–`6`). If any group for a given `kind` fails
+   * validation, that entire `kind` is invalidated (all of its groups are
+   * omitted here and `kind` is recorded in `malformedSaveDataKinds`). Check
+   * `hasSaveData` to distinguish "declared" from "predates SaveData". Always
+   * populated by `parseReplay`.
    */
   readonly saveData?: readonly SaveDataGroup[];
   /**
    * `true` when `EventPayloads` declared `SaveData` (`0x0E`). Always populated
    * by `parseReplay`.
    */
-  readonly hasSaveDataEvent?: boolean;
+  readonly hasSaveData?: boolean;
+  /**
+   * Known `SaveData` kinds (`0`–`6`) that had one or more malformed chunk
+   * groups (invalidating the entire kind per `docs/RMGR_SPEC.md` §4.6), sorted
+   * ascending. Distinguishes "invalid/malformed" from "not recorded". Always
+   * populated by `parseReplay`.
+   */
+  readonly malformedSaveDataKinds?: readonly number[];
   /** `null` when `header.gameFamily` is `""` or not `"smash64"` (core-only / unrecognized game family). */
   readonly matchSettings: MatchSettings | null;
   /**
@@ -720,7 +751,7 @@ export interface Replay {
    * declared `RemixSettings` (`0x0F`, added in `familyVersion` 5). Always
    * populated by `parseReplay`.
    */
-  readonly hasRemixSettingsEvent?: boolean;
+  readonly hasRemixSettings?: boolean;
   /**
    * Ongoing match frames (`frame >= 0`), sorted ascending by `frame`.
    * Excludes negative pre-match countdown frames (`countdownFrames`) and
@@ -765,7 +796,7 @@ export interface Replay {
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
  * `matchSettings`/`matchResult`) to write a `smash64`-family file:
- * - `familyVersion` 5 when v5 data (`hasRemixSettingsEvent: true`,
+ * - `familyVersion` 5 when v5 data (`hasRemixSettings: true`,
  *   `remixSettings` non-null, `matchSettings.sceneFrameCounter !== undefined`,
  *   or `matchSettings.itemToggles !== undefined`) is present;
  * - `familyVersion` 4 when no v5 data is present but v4 data
@@ -786,7 +817,13 @@ export interface SerializableReplay {
   /** See `ReplayHeader.recordedAtEpochMillis`. */
   readonly recordedAtEpochMillis: number;
   readonly matchStart: MatchStart;
-  /** Optional core `SessionSettings` (`0x0A`) event. Written immediately after `MatchStart` when non-null. */
+  /**
+   * Optional core `SessionSettings` (`0x0A`, 16 bytes) event. Written
+   * immediately after `MatchStart` when non-null. Non-legacy `SessionSettings`
+   * (where `legacySaveLoadingDisabled` is omitted) always declares `SaveData`
+   * (`0x0E`) in `EventPayloads` per `docs/RMGR_SPEC.md` §4.4, defaulting
+   * omitted `saveSource` to `SaveSource.Own` (`0`).
+   */
   readonly sessionSettings?: SessionSettings | null;
   /** Optional core `CheatCode` (`0x0B`) events. Written after `SessionSettings` in array order. */
   readonly cheatCodes?: readonly CheatCode[];
@@ -798,24 +835,27 @@ export interface SerializableReplay {
   /** Optional core `SaveData` (`0x0E`) groups. Chunked and written after `CheatCode` events. */
   readonly saveData?: readonly SaveDataGroup[];
   /**
-   * Forward `replay.hasSaveDataEvent` when re-serializing. When `true` (or
-   * when `saveData` is non-empty), `EventPayloads` declares `0x0E`.
+   * Forward `replay.hasSaveData` when re-serializing. When `true` (or when
+   * `saveData` is non-empty, or when a non-legacy `sessionSettings` is
+   * provided), `EventPayloads` declares `0x0E`.
    */
-  readonly hasSaveDataEvent?: boolean;
+  readonly hasSaveData?: boolean;
   readonly matchSettings?: MatchSettings | null;
   /**
    * Optional `smash64` `RemixSettings` (`0x0F`, `familyVersion` 5) tables.
    * Written directly after `MatchSettings` in kind order `0`, `1`, `2`.
-   * Ignored for core-only files.
+   * Throws if `malformedKinds` contains `1` or `2`; if `malformedKinds`
+   * contains `0`, emits `kind 0` as `totalCount = 0` (the spec's invalid
+   * marker). Ignored for core-only files.
    */
   readonly remixSettings?: RemixSettingsData | null;
   /**
-   * Forward `replay.hasRemixSettingsEvent` when re-serializing. When `true`
+   * Forward `replay.hasRemixSettings` when re-serializing. When `true`
    * (or when `remixSettings` is non-null or `matchSettings` carries
    * `sceneFrameCounter`/`itemToggles`), `serializeReplay` writes
    * `familyVersion` 5, declares `0x0F`, and writes the 99-byte `MatchSettings`.
    */
-  readonly hasRemixSettingsEvent?: boolean;
+  readonly hasRemixSettings?: boolean;
   /** Ongoing frames (`frame >= 0`). Does not need to be pre-sorted. */
   readonly frames: readonly Frame[];
   /**

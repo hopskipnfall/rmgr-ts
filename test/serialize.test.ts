@@ -591,7 +591,7 @@ describe("serializeReplay wire format", () => {
   it("writes familyVersion 5 for smash64 with v5 data, 4 for v4 data, 3 without v4/v5 data, and 0 for core-only files", async () => {
     const smashV5Bytes = await serializeReplay(
       makeReplay({
-        hasRemixSettingsEvent: true,
+        hasRemixSettings: true,
         matchSettings: {
           ...FIXTURE.matchSettings!,
           sceneFrameCounter: 707,
@@ -1144,7 +1144,7 @@ describe("serializeReplay wire format", () => {
     expect(view.getUint8(o)).toBe(0x03);
   });
 
-  it("rejects contradictory v5/core flags and out-of-range v5/core field values", async () => {
+  it("rejects contradictory v5/core flags, malformed RemixSettings kind 1/2, SessionSettings range errors, and invalid itemToggles types", async () => {
     await expect(
       serializeReplay(
         makeReplay({
@@ -1159,32 +1159,168 @@ describe("serializeReplay wire format", () => {
     await expect(
       serializeReplay(
         makeReplay({
-          hasSaveDataEvent: false,
+          hasSaveData: false,
           saveData: [{ frame: 0, kind: 1, data: new Uint8Array([1]) }],
         }),
       ),
-    ).rejects.toThrow(/hasSaveDataEvent to false/);
+    ).rejects.toThrow(/hasSaveData to false/);
 
     await expect(
       serializeReplay(
         makeReplay({
-          hasRemixSettingsEvent: false,
+          hasRemixSettings: false,
           matchSettings: {
             ...FIXTURE.matchSettings!,
             sceneFrameCounter: 10,
           },
         }),
       ),
-    ).rejects.toThrow(/hasRemixSettingsEvent to false/);
+    ).rejects.toThrow(/hasRemixSettings to false/);
 
     await expect(
       serializeReplay(
         makeReplay({
           hasPauseData: false,
-          hasRemixSettingsEvent: true,
+          hasRemixSettings: true,
         }),
       ),
     ).rejects.toThrow(/hasPauseData to false/);
+
+    // SessionSettings legacy vs modern conflicts
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: {
+            countPerOp: 1,
+            countPerOpDenomPot: 0,
+            siDmaDuration: -1,
+            expansionPak: true,
+            saveType: 2,
+            randomizeInterrupt: false,
+            saveSource: 1,
+            legacySaveLoadingDisabled: true,
+          },
+        }),
+      ),
+    ).rejects.toThrow(/both saveSource and legacySaveLoadingDisabled/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: {
+            countPerOp: 1,
+            countPerOpDenomPot: 0,
+            siDmaDuration: -1,
+            expansionPak: true,
+            saveType: 2,
+            randomizeInterrupt: false,
+            legacySaveLoadingDisabled: true,
+          },
+          hasSaveData: true,
+        }),
+      ),
+    ).rejects.toThrow(
+      /legacySaveLoadingDisabled cannot be combined with SaveData/,
+    );
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: {
+            countPerOp: 1,
+            countPerOpDenomPot: 0,
+            siDmaDuration: -1,
+            expansionPak: true,
+            saveType: 2,
+            randomizeInterrupt: false,
+            saveSource: 0,
+          },
+          hasSaveData: false,
+        }),
+      ),
+    ).rejects.toThrow(
+      /hasSaveData to false when writing non-legacy SessionSettings/,
+    );
+
+    // SessionSettings range checks
+    const baseSession = {
+      countPerOp: 1,
+      countPerOpDenomPot: 0,
+      siDmaDuration: -1,
+      expansionPak: true,
+      saveType: 2,
+      randomizeInterrupt: false,
+      saveSource: 0,
+    };
+    await expect(
+      serializeReplay(
+        makeReplay({ sessionSettings: { ...baseSession, countPerOp: -1 } }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.countPerOp/);
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: {
+            ...baseSession,
+            countPerOpDenomPot: 0x1_0000_0000,
+          },
+        }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.countPerOpDenomPot/);
+    await expect(
+      serializeReplay(
+        makeReplay({
+          sessionSettings: { ...baseSession, siDmaDuration: 0x8000_0000 },
+        }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.siDmaDuration/);
+    await expect(
+      serializeReplay(
+        makeReplay({ sessionSettings: { ...baseSession, saveType: 256 } }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.saveType/);
+    await expect(
+      serializeReplay(
+        makeReplay({ sessionSettings: { ...baseSession, saveSource: -1 } }),
+      ),
+    ).rejects.toThrow(/invalid SessionSettings\.saveSource/);
+
+    // Malformed RemixSettings kind 1 or kind 2 refuses to serialize
+    await expect(
+      serializeReplay(
+        makeReplay({
+          remixSettings: {
+            toggles: null,
+            togglesCaptureSource: null,
+            cssDebugMenu: null,
+            cssDebugMenuCaptureSource: null,
+            modeGlobals: [0x00f7],
+            modeGlobalsCaptureSource: 0,
+            malformedKinds: [1],
+          },
+        }),
+      ),
+    ).rejects.toThrow(
+      /refusing to serialize RemixSettings with malformed kind\(s\) \[1\]/,
+    );
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          remixSettings: {
+            toggles: null,
+            togglesCaptureSource: null,
+            cssDebugMenu: null,
+            cssDebugMenuCaptureSource: null,
+            modeGlobals: null,
+            modeGlobalsCaptureSource: null,
+            malformedKinds: [1, 2],
+          },
+        }),
+      ),
+    ).rejects.toThrow(
+      /refusing to serialize RemixSettings with malformed kind\(s\) \[1, 2\]/,
+    );
 
     await expect(
       serializeReplay(
@@ -1193,6 +1329,18 @@ describe("serializeReplay wire format", () => {
         }),
       ),
     ).rejects.toThrow(/invalid SaveDataGroup\.kind/);
+
+    // itemToggles runtime type check (non-bigint) and range checks
+    await expect(
+      serializeReplay(
+        makeReplay({
+          matchSettings: {
+            ...FIXTURE.matchSettings!,
+            itemToggles: 123 as unknown as bigint,
+          },
+        }),
+      ),
+    ).rejects.toThrow(TypeError);
 
     await expect(
       serializeReplay(
@@ -1203,6 +1351,69 @@ describe("serializeReplay wire format", () => {
           },
         }),
       ),
-    ).rejects.toThrow(/invalid MatchSettings\.itemToggles/);
+    ).rejects.toThrow(RangeError);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          matchSettings: {
+            ...FIXTURE.matchSettings!,
+            itemToggles: 0x1_0000_0000_0000_0000n,
+          },
+        }),
+      ),
+    ).rejects.toThrow(RangeError);
+  });
+
+  it("always declares SaveData (0x0E) for modern SessionSettings even with zero SaveData events, and omits 0x0E for legacy saveLoadingDisabled", async () => {
+    const readDeclaredCodes = async (
+      bytes: Uint8Array,
+    ): Promise<Set<number>> => {
+      const hv = new DataView(bytes.buffer, bytes.byteOffset, HEADER_SIZE);
+      const compLen = hv.getUint32(0x84, true);
+      const ev = await inflate(
+        bytes.subarray(HEADER_SIZE, HEADER_SIZE + compLen),
+      );
+      const count = ev[1]!;
+      const codes = new Set<number>();
+      for (let i = 0; i < count; i++) {
+        codes.add(ev[2 + i * 3]!);
+      }
+      return codes;
+    };
+
+    const modernBytes = await serializeReplay(
+      makeCoreOnlyReplay({
+        sessionSettings: {
+          countPerOp: 1,
+          countPerOpDenomPot: 0,
+          siDmaDuration: -1,
+          expansionPak: true,
+          saveType: 2,
+          randomizeInterrupt: false,
+          saveSource: 1,
+        },
+      }),
+    );
+    const modernCodes = await readDeclaredCodes(modernBytes);
+    expect(modernCodes.has(0x0a)).toBe(true);
+    expect(modernCodes.has(0x0e)).toBe(true);
+
+    const legacyBytes = await serializeReplay(
+      makeCoreOnlyReplay({
+        sessionSettings: {
+          countPerOp: 1,
+          countPerOpDenomPot: 0,
+          siDmaDuration: -1,
+          expansionPak: true,
+          saveType: 2,
+          randomizeInterrupt: false,
+          legacySaveLoadingDisabled: true,
+        },
+      }),
+    );
+    const legacyCodes = await readDeclaredCodes(legacyBytes);
+    expect(legacyCodes.has(0x0a)).toBe(true);
+    expect(legacyCodes.has(0x0e)).toBe(false);
   });
 });

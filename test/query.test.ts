@@ -20,9 +20,9 @@ import {
   REMIX_2_0_1_TOGGLE_COUNT,
   REMIX_2_0_1_TOGGLE_INDEX,
   getRemix201Toggle,
+  getRemixCssDebugMenu,
   getRemixCssDebugMenuValue,
-  parseRemixCssDebugMenu,
-  parseRemixModeGlobals,
+  getRemixModeGlobals,
 } from "../src/remixSettings.js";
 import { serializeReplay } from "../src/serialize.js";
 import type {
@@ -297,9 +297,9 @@ describe("RemixSettings typed accessors", () => {
     };
   };
 
-  it("parses RemixCssDebugMenu and looks up individual item/port values", () => {
+  it("returns RemixCssDebugMenu and looks up individual item/port values", () => {
     const rs = makeFullRemixSettings();
-    const menu = parseRemixCssDebugMenu(rs);
+    const menu = getRemixCssDebugMenu(rs);
     expect(menu).not.toBeNull();
     expect(menu?.shield).toEqual([7, 0, 0, 0]);
     expect(menu?.size).toEqual([0, 2, 0, 0]);
@@ -315,15 +315,13 @@ describe("RemixSettings typed accessors", () => {
       getRemixCssDebugMenuValue(rs, RemixCssDebugMenuItem.Shield, 4 as never),
     ).toBeUndefined();
 
-    expect(parseRemixCssDebugMenu(null)).toBeNull();
-    expect(
-      parseRemixCssDebugMenu({ ...rs, cssDebugMenu: [1, 2, 3] }),
-    ).toBeNull();
+    expect(getRemixCssDebugMenu(null)).toBeNull();
+    expect(getRemixCssDebugMenu({ ...rs, cssDebugMenu: [1, 2, 3] })).toBeNull();
   });
 
-  it("parses RemixModeGlobals including staminaTotalHp and computed staminaHp", () => {
+  it("returns RemixModeGlobals including staminaTotalHp and computed staminaHp", () => {
     const rs = makeFullRemixSettings();
-    const globals = parseRemixModeGlobals(rs);
+    const globals = getRemixModeGlobals(rs);
     expect(globals).toEqual({
       sramRevision: REMIX_2_0_1_SRAM_REVISION,
       vsModeFlag: 3,
@@ -344,11 +342,11 @@ describe("RemixSettings typed accessors", () => {
       isSaltyRunback: 1,
     });
 
-    expect(parseRemixModeGlobals(null)).toBeNull();
-    expect(parseRemixModeGlobals({ ...rs, modeGlobals: [0x00f7] })).toBeNull();
+    expect(getRemixModeGlobals(null)).toBeNull();
+    expect(getRemixModeGlobals({ ...rs, modeGlobals: [0x00f7] })).toBeNull();
   });
 
-  it("looks up SmashRemix2.0.1 toggles by name and enforces goodName/sramRevision/null checks", async () => {
+  it("looks up SmashRemix2.0.1 toggles by name and strictly enforces length, modeGlobals, sramRevision, and goodName", async () => {
     const rs = makeFullRemixSettings();
     expect(getRemix201Toggle(rs, "holdToPause")).toBe(1);
     expect(getRemix201Toggle(rs, "hitstun")).toBe(1);
@@ -360,6 +358,25 @@ describe("RemixSettings typed accessors", () => {
     // toggles === null (unknown) returns undefined
     expect(
       getRemix201Toggle({ ...rs, toggles: null }, "holdToPause"),
+    ).toBeUndefined();
+
+    // Wrong toggle length (530 or 532 instead of 531) returns undefined
+    expect(
+      getRemix201Toggle(
+        { ...rs, toggles: rs.toggles!.slice(0, 530) },
+        "holdToPause",
+      ),
+    ).toBeUndefined();
+    expect(
+      getRemix201Toggle({ ...rs, toggles: [...rs.toggles!, 0] }, "holdToPause"),
+    ).toBeUndefined();
+
+    // Missing or empty modeGlobals returns undefined
+    expect(
+      getRemix201Toggle({ ...rs, modeGlobals: null }, "holdToPause"),
+    ).toBeUndefined();
+    expect(
+      getRemix201Toggle({ ...rs, modeGlobals: [] }, "holdToPause"),
     ).toBeUndefined();
 
     // Wrong sramRevision returns undefined

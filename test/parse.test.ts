@@ -24,9 +24,9 @@ import {
   REMIX_2_0_1_SRAM_REVISION,
   REMIX_2_0_1_TOGGLE_COUNT,
   getRemix201Toggle,
+  getRemixCssDebugMenu,
   getRemixCssDebugMenuValue,
-  parseRemixCssDebugMenu,
-  parseRemixModeGlobals,
+  getRemixModeGlobals,
 } from "../src/remixSettings.js";
 import { serializeReplay } from "../src/serialize.js";
 import { makeReplay } from "./fixtures.js";
@@ -1508,6 +1508,8 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(resaved.countdownFrames).toEqual(parsed.countdownFrames);
     expect(resaved.frames).toEqual(parsed.frames);
     expect(resaved.pauses).toEqual(parsed.pauses);
+    // real-v4-trimmed.rmgr declares 0x0A without 0x0E, so byte 0x0F is legacy saveLoadingDisabled
+    expect(parsed.hasSaveData).toBe(false);
     expect(parsed.sessionSettings).toEqual({
       countPerOp: 1,
       countPerOpDenomPot: 0,
@@ -1515,11 +1517,13 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
       expansionPak: true,
       saveType: 2,
       randomizeInterrupt: false,
-      saveSource: 1,
+      legacySaveLoadingDisabled: true,
     });
+    expect(parsed.sessionSettings?.saveSource).toBeUndefined();
     expect(parsed.cheatCodes).toEqual([]);
+    expect(parsed.malformedSaveDataKinds).toEqual([]);
     expect(parsed.remixSettings).toBeNull();
-    expect(parsed.hasRemixSettingsEvent).toBe(false);
+    expect(parsed.hasRemixSettings).toBe(false);
   });
 
   it("throws ReplayParseError on out-of-range PauseFrame frame, port, pausingPort, or mid-span pausingPort change", async () => {
@@ -1632,11 +1636,9 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     );
   });
 
-  it("parses a genuine C++-generated fv5 Smash Remix 2.0.1 fixture with SessionSettings, SaveData, MatchSettings (99 B), RemixSettings, masked hitstun, countdown, and pause", async () => {
+  it("parses a synthetic Smash Remix 2.0.1 fv5 fixture produced by the C++ writer with SessionSettings, SaveData, MatchSettings (99 B), RemixSettings, masked hitstun, countdown, and pause", async () => {
     const bytes = new Uint8Array(
-      readFileSync(
-        new URL("./fixtures/real-v5-remix-trimmed.rmgr", import.meta.url),
-      ),
+      readFileSync(new URL("./fixtures/writer-v5-remix.rmgr", import.meta.url)),
     );
     const parsed = await parseReplay(bytes);
 
@@ -1644,18 +1646,20 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(parsed.header.familyVersion).toBe(5);
     expect(parsed.header.gameFamily).toBe(SMASH_64_FAMILY);
     expect(parsed.header.goodName).toBe("SmashRemix2.0.1");
-    expect(parsed.header.clientName).toBe("RMG-K v0.9.16");
+    expect(parsed.header.clientName).toBe("RMG-K test-fixture");
     expect(parsed.matchStart.playerNames).toEqual(["Alice", "Bob", "", ""]);
 
     expect(parsed.sessionSettings).not.toBeNull();
     expect(parsed.sessionSettings?.saveSource).toBe(SaveSource.Blank);
+    expect(parsed.sessionSettings?.legacySaveLoadingDisabled).toBeUndefined();
     expect(parsed.sessionSettings?.saveType).toBe(2);
     expect(parsed.sessionSettings?.countPerOp).toBe(1);
 
     expect(parsed.hasCheatCodeData).toBe(true);
     expect(parsed.cheatCodes).toEqual([]);
 
-    expect(parsed.hasSaveDataEvent).toBe(true);
+    expect(parsed.hasSaveData).toBe(true);
+    expect(parsed.malformedSaveDataKinds).toEqual([]);
     // RMG-K writes all 3 cartridge kinds (EEPROM=0 bytes, SRAM=512 bytes, FlashRAM=0 bytes)
     expect(parsed.saveData).toHaveLength(3);
     expect(getSaveData(parsed, SaveDataKind.Eeprom)).toEqual(new Uint8Array(0));
@@ -1674,7 +1678,7 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(parsed.matchSettings?.sceneFrameCounter).toBe(707);
     expect(parsed.matchSettings?.itemToggles).toBe(0x0000_0001_000f_1234n);
 
-    expect(parsed.hasRemixSettingsEvent).toBe(true);
+    expect(parsed.hasRemixSettings).toBe(true);
     expect(parsed.remixSettings).not.toBeNull();
     expect(parsed.remixSettings?.malformedKinds).toEqual([]);
     expect(parsed.remixSettings?.toggles).toHaveLength(
@@ -1694,7 +1698,7 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
 
     expect(parsed.remixSettings?.cssDebugMenu).toHaveLength(76);
     expect(parsed.remixSettings?.cssDebugMenuCaptureSource).toBe(0);
-    const cssMenu = parseRemixCssDebugMenu(parsed.remixSettings);
+    const cssMenu = getRemixCssDebugMenu(parsed.remixSettings);
     expect(cssMenu?.shield).toEqual([5, 0, 0, 0]);
     expect(cssMenu?.size).toEqual([0, 1, 0, 0]);
     expect(cssMenu?.damage).toEqual([150, 999, 0, 0]);
@@ -1708,7 +1712,7 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
 
     expect(parsed.remixSettings?.modeGlobals).toHaveLength(22);
     expect(parsed.remixSettings?.modeGlobalsCaptureSource).toBe(0);
-    const globals = parseRemixModeGlobals(parsed.remixSettings);
+    const globals = getRemixModeGlobals(parsed.remixSettings);
     expect(globals?.sramRevision).toBe(REMIX_2_0_1_SRAM_REVISION);
     expect(globals?.vsModeFlag).toBe(3);
     expect(globals?.kothTime).toBe(45);
@@ -1744,10 +1748,10 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
         cheatCodes: parsed.cheatCodes ?? [],
         hasCheatCodeData: parsed.hasCheatCodeData ?? false,
         saveData: parsed.saveData ?? [],
-        hasSaveDataEvent: parsed.hasSaveDataEvent ?? false,
+        hasSaveData: parsed.hasSaveData ?? false,
         matchSettings: parsed.matchSettings,
         remixSettings: parsed.remixSettings ?? null,
-        hasRemixSettingsEvent: parsed.hasRemixSettingsEvent ?? false,
+        hasRemixSettings: parsed.hasRemixSettings ?? false,
         frames: parsed.frames,
         countdownFrames: parsed.countdownFrames ?? [],
         pauses: parsed.pauses ?? [],
@@ -1766,10 +1770,10 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(resaved.pauses).toEqual(parsed.pauses);
   });
 
-  it("parses a genuine C++-generated fv5 Vanilla NA fixture (0x0F declared with 0 RemixSettings events)", async () => {
+  it("parses a synthetic Vanilla NA fv5 fixture produced by the C++ writer (0x0F declared with 0 RemixSettings events)", async () => {
     const bytes = new Uint8Array(
       readFileSync(
-        new URL("./fixtures/real-v5-vanilla-trimmed.rmgr", import.meta.url),
+        new URL("./fixtures/writer-v5-vanilla.rmgr", import.meta.url),
       ),
     );
     const parsed = await parseReplay(bytes);
@@ -1778,7 +1782,8 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(parsed.header.familyVersion).toBe(5);
     expect(parsed.header.gameFamily).toBe(SMASH_64_FAMILY);
     expect(parsed.header.goodName).toBe("Super Smash Bros. (U) [!]");
-    expect(parsed.hasRemixSettingsEvent).toBe(true);
+    expect(parsed.header.clientName).toBe("RMG-K test-fixture");
+    expect(parsed.hasRemixSettings).toBe(true);
     expect(parsed.remixSettings).toBeNull();
     expect(parsed.matchSettings?.sceneFrameCounter).toBe(0);
     expect(parsed.matchSettings?.itemToggles).toBe(0x0000_0000_000a_55aan);
@@ -1789,26 +1794,33 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(getRemix201Toggle(parsed, "holdToPause")).toBeUndefined();
   });
 
-  it("parses 15-byte vs 16-byte SessionSettings and intermediate 91-byte MatchSettings", async () => {
+  it("decodes SessionSettings byte 0x0F as legacySaveLoadingDisabled without 0x0E and saveSource with 0x0E, and skips non-99 intermediate MatchSettings bytes", async () => {
     const matchStartBytes = await realMatchStartBytes();
 
-    const buildWithSizes = async (
-      sessionSize: number,
-      matchSettingsSize: number,
-    ) => {
+    const buildWithOptions = async (options: {
+      declareSaveData: boolean;
+      byte0F: number;
+      sessionSize?: number;
+      matchSettingsSize: number;
+    }) => {
+      const sessionSize = options.sessionSize ?? 16;
       const w = new BinaryWriter();
       w.writeU8(EventCode.EventPayloads);
-      w.writeU8(7);
+      w.writeU8(options.declareSaveData ? 8 : 7);
       w.writeU8(EventCode.MatchStart);
       w.writeU16(132);
       w.writeU8(EventCode.SessionSettings);
       w.writeU16(sessionSize);
+      if (options.declareSaveData) {
+        w.writeU8(EventCode.SaveData);
+        w.writeU16(272);
+      }
       w.writeU8(EventCode.InputFrame);
       w.writeU16(9);
       w.writeU8(EventCode.StateFrame);
       w.writeU16(71);
       w.writeU8(EventCode.MatchSettings);
-      w.writeU16(matchSettingsSize);
+      w.writeU16(options.matchSettingsSize);
       w.writeU8(EventCode.MatchEnd);
       w.writeU16(5);
       w.writeU8(EventCode.MatchResult);
@@ -1822,14 +1834,18 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
       w.writeU8(1); // expansionPak
       w.writeU8(2); // saveType
       w.writeU8(1); // randomizeInterrupt
-      if (sessionSize >= 16) w.writeU8(3); // saveSource
+      if (sessionSize >= 16) w.writeU8(options.byte0F);
       if (sessionSize > 16) w.writeBytes(new Uint8Array(sessionSize - 16));
 
       writeRawMatchSettings87(w);
-      if (matchSettingsSize >= 91) w.writeU32(444); // sceneFrameCounter
-      if (matchSettingsSize >= 99) w.writeBigU64(0x0000_0001_0000_000fn);
-      if (matchSettingsSize > 99) {
-        w.writeBytes(new Uint8Array(matchSettingsSize - 99));
+      if (options.matchSettingsSize >= 99) {
+        w.writeU32(444); // sceneFrameCounter
+        w.writeBigU64(0x0000_0001_0000_000fn); // itemToggles
+        if (options.matchSettingsSize > 99) {
+          w.writeBytes(new Uint8Array(options.matchSettingsSize - 99));
+        }
+      } else if (options.matchSettingsSize > 87) {
+        w.writeBytes(new Uint8Array(options.matchSettingsSize - 87));
       }
 
       writeRawInputFrame(w, 0, 0);
@@ -1846,24 +1862,65 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
       );
     };
 
-    const parsed15And91 = await buildWithSizes(15, 91);
-    expect(parsed15And91.sessionSettings).toEqual({
+    // Legacy 0x0A without 0x0E: byte 0x0F is legacySaveLoadingDisabled (saveSource undefined)
+    const parsedLegacyTrue = await buildWithOptions({
+      declareSaveData: false,
+      byte0F: 1,
+      matchSettingsSize: 91,
+    });
+    expect(parsedLegacyTrue.hasSaveData).toBe(false);
+    expect(parsedLegacyTrue.sessionSettings).toEqual({
       countPerOp: 2,
       countPerOpDenomPot: 0,
       siDmaDuration: 1280,
       expansionPak: true,
       saveType: 2,
       randomizeInterrupt: true,
+      legacySaveLoadingDisabled: true,
     });
-    expect(parsed15And91.sessionSettings?.saveSource).toBeUndefined();
-    expect(parsed15And91.matchSettings?.sceneFrameCounter).toBe(444);
-    expect(parsed15And91.matchSettings?.itemToggles).toBeUndefined();
+    expect(parsedLegacyTrue.sessionSettings?.saveSource).toBeUndefined();
+    // 91-byte intermediate MatchSettings is NOT partially parsed
+    expect(parsedLegacyTrue.matchSettings?.sceneFrameCounter).toBeUndefined();
+    expect(parsedLegacyTrue.matchSettings?.itemToggles).toBeUndefined();
 
-    // Forward-compat extra bytes on both SessionSettings (20 B) and MatchSettings (103 B)
-    const parsedExtra = await buildWithSizes(20, 103);
-    expect(parsedExtra.sessionSettings?.saveSource).toBe(3);
-    expect(parsedExtra.matchSettings?.sceneFrameCounter).toBe(444);
-    expect(parsedExtra.matchSettings?.itemToggles).toBe(0x0000_0001_0000_000fn);
+    const parsedLegacyFalse = await buildWithOptions({
+      declareSaveData: false,
+      byte0F: 0,
+      matchSettingsSize: 87,
+    });
+    expect(parsedLegacyFalse.sessionSettings?.legacySaveLoadingDisabled).toBe(
+      false,
+    );
+    expect(parsedLegacyFalse.sessionSettings?.saveSource).toBeUndefined();
+
+    // Modern 0x0A with 0x0E + forward-compat trailing bytes on both events
+    const parsedModern = await buildWithOptions({
+      declareSaveData: true,
+      byte0F: SaveSource.EmulatorState,
+      sessionSize: 20,
+      matchSettingsSize: 103,
+    });
+    expect(parsedModern.hasSaveData).toBe(true);
+    expect(parsedModern.sessionSettings?.saveSource).toBe(
+      SaveSource.EmulatorState,
+    );
+    expect(
+      parsedModern.sessionSettings?.legacySaveLoadingDisabled,
+    ).toBeUndefined();
+    expect(parsedModern.matchSettings?.sceneFrameCounter).toBe(444);
+    expect(parsedModern.matchSettings?.itemToggles).toBe(
+      0x0000_0001_0000_000fn,
+    );
+
+    // Under-declared SessionSettings (< 16 bytes) throws ReplayParseError
+    await expect(
+      buildWithOptions({
+        declareSaveData: true,
+        byte0F: 0,
+        sessionSize: 15,
+        matchSettingsSize: 87,
+      }),
+    ).rejects.toThrow(ReplayParseError);
   });
 
   it("validates SaveData (0x0E) chunk reassembly: valid multi-chunk, totalSize == 0, unknown kinds, and malformed groups", async () => {
@@ -1942,7 +1999,8 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
         data: new Uint8Array(256).fill(0x55),
       },
     ]);
-    expect(validParsed.hasSaveDataEvent).toBe(true);
+    expect(validParsed.hasSaveData).toBe(true);
+    expect(validParsed.malformedSaveDataKinds).toEqual([]);
     expect(validParsed.saveData).toHaveLength(2);
     expect(getSaveData(validParsed, SaveDataKind.Sram)?.byteLength).toBe(300);
     expect(getSaveData(validParsed, SaveDataKind.Sram)?.[0]).toBe(0x11);
@@ -1951,12 +2009,13 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
       new Uint8Array(0),
     );
 
-    // Malformed cases — each drops the invalid kind cleanly without throwing
+    // Malformed cases — each drops the invalid kind cleanly and records it in malformedSaveDataKinds
     // 1. Bad offset (starts at 256 instead of 0)
     const badStart = await buildWithSaveEvents([
       { frame: 0, kind: 1, totalSize: 256, offset: 256 },
     ]);
     expect(badStart.saveData).toEqual([]);
+    expect(badStart.malformedSaveDataKinds).toEqual([1]);
 
     // 2. Gap in offset (0 -> 512)
     const gapOffset = await buildWithSaveEvents([
@@ -1964,6 +2023,7 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
       { frame: 0, kind: 1, totalSize: 768, offset: 512 },
     ]);
     expect(gapOffset.saveData).toEqual([]);
+    expect(gapOffset.malformedSaveDataKinds).toEqual([1]);
 
     // 3. Mismatched totalSize mid-group
     const badTotal = await buildWithSaveEvents([
@@ -1971,6 +2031,7 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
       { frame: 0, kind: 1, totalSize: 300, offset: 256 },
     ]);
     expect(badTotal.saveData).toEqual([]);
+    expect(badTotal.malformedSaveDataKinds).toEqual([1]);
 
     // 4. Non-zero padding past totalSize
     const badPadData = new Uint8Array(256);
@@ -1979,18 +2040,21 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
       { frame: 0, kind: 1, totalSize: 100, offset: 0, data: badPadData },
     ]);
     expect(badPad.saveData).toEqual([]);
+    expect(badPad.malformedSaveDataKinds).toEqual([1]);
 
     // 5. Non-zero reserved byte
     const badRes = await buildWithSaveEvents([
       { frame: 0, kind: 1, reserved: [0, 1, 0], totalSize: 10, offset: 0 },
     ]);
     expect(badRes.saveData).toEqual([]);
+    expect(badRes.malformedSaveDataKinds).toEqual([1]);
 
     // 6. Truncated group (1 of 2 chunks)
     const truncated = await buildWithSaveEvents([
       { frame: 0, kind: 1, totalSize: 512, offset: 0 },
     ]);
     expect(truncated.saveData).toEqual([]);
+    expect(truncated.malformedSaveDataKinds).toEqual([1]);
 
     // 7. Non-consecutive duplicate for same (frame, kind)
     const nonConsec = await buildWithSaveEvents(
@@ -2001,6 +2065,30 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
       1,
     );
     expect(nonConsec.saveData).toEqual([]);
+    expect(nonConsec.malformedSaveDataKinds).toEqual([1]);
+
+    // 8. One malformed group for a kind invalidates ALL groups for that kind (leaving other kinds intact)
+    const partialKindInvalid = await buildWithSaveEvents([
+      {
+        frame: 0,
+        kind: 0,
+        totalSize: 4,
+        offset: 0,
+        data: new Uint8Array([1, 2, 3, 4]),
+      },
+      {
+        frame: 0,
+        kind: 1,
+        totalSize: 4,
+        offset: 0,
+        data: new Uint8Array([9, 8, 7, 6]),
+      },
+      { frame: 50, kind: 1, totalSize: 512, offset: 0 }, // truncated group for kind 1
+    ]);
+    expect(partialKindInvalid.saveData).toHaveLength(1);
+    expect(partialKindInvalid.saveData?.[0]?.kind).toBe(0);
+    expect(getSaveData(partialKindInvalid, SaveDataKind.Sram)).toBeUndefined();
+    expect(partialKindInvalid.malformedSaveDataKinds).toEqual([1]);
   });
 
   it("validates RemixSettings (0x0F) chunk reassembly: valid, captureSource 0/1, kind 0 totalCount == 0 (unknown), unknown kinds, and malformed groups", async () => {

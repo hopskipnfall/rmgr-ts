@@ -623,8 +623,9 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.header.familyVersion).toBe(SMASH_64_FAMILY_VERSION);
     expect(parsed.hasPauseData).toBe(true);
     expect(parsed.hasCheatCodeData).toBe(true);
-    expect(parsed.hasSaveDataEvent).toBe(true);
-    expect(parsed.hasRemixSettingsEvent).toBe(true);
+    expect(parsed.hasSaveData).toBe(true);
+    expect(parsed.malformedSaveDataKinds).toEqual([]);
+    expect(parsed.hasRemixSettings).toBe(true);
     expect(parsed.sessionSettings).toEqual(input.sessionSettings);
     expect(parsed.cheatCodes).toEqual(input.cheatCodes);
     expect(parsed.saveData).toEqual(input.saveData);
@@ -665,22 +666,22 @@ describe("serializeReplay -> parseReplay round trip", () => {
         sceneFrameCounter: 0,
         itemToggles: 0x0000_0000_000a_55aan,
       }),
-      hasRemixSettingsEvent: true,
+      hasRemixSettings: true,
       remixSettings: null,
     });
     const parsed = await parseReplay(await serializeReplay(input));
 
     expect(parsed.header.familyVersion).toBe(5);
     expect(parsed.hasPauseData).toBe(true);
-    expect(parsed.hasRemixSettingsEvent).toBe(true);
+    expect(parsed.hasRemixSettings).toBe(true);
     expect(parsed.remixSettings).toBeNull();
     expect(parsed.matchSettings?.sceneFrameCounter).toBe(0);
     expect(parsed.matchSettings?.itemToggles).toBe(0x0000_0000_000a_55aan);
   });
 
-  it("round-trips core-only replays with 15-byte or 16-byte SessionSettings, CheatCode, and SaveData", async () => {
-    // 15-byte SessionSettings (no saveSource)
-    const v1Session = makeCoreOnlyReplay({
+  it("round-trips core-only replays with modern SessionSettings (auto-declaring 0x0E) and legacy saveLoadingDisabled (without 0x0E)", async () => {
+    // Legacy SessionSettings (0x0A without 0x0E)
+    const legacyCore = makeCoreOnlyReplay({
       sessionSettings: {
         countPerOp: 2,
         countPerOpDenomPot: 1,
@@ -688,20 +689,41 @@ describe("serializeReplay -> parseReplay round trip", () => {
         expansionPak: false,
         saveType: 0,
         randomizeInterrupt: true,
+        legacySaveLoadingDisabled: true,
       },
       hasCheatCodeData: true,
       cheatCodes: [],
-      hasSaveDataEvent: false,
     });
-    const parsedV1 = await parseReplay(await serializeReplay(v1Session));
-    expect(parsedV1.header.familyVersion).toBe(0);
-    expect(parsedV1.sessionSettings).toEqual(v1Session.sessionSettings);
-    expect(parsedV1.sessionSettings?.saveSource).toBeUndefined();
-    expect(parsedV1.hasCheatCodeData).toBe(true);
-    expect(parsedV1.cheatCodes).toEqual([]);
-    expect(parsedV1.hasSaveDataEvent).toBe(false);
+    const parsedLegacy = await parseReplay(await serializeReplay(legacyCore));
+    expect(parsedLegacy.header.familyVersion).toBe(0);
+    expect(parsedLegacy.sessionSettings).toEqual(legacyCore.sessionSettings);
+    expect(parsedLegacy.sessionSettings?.saveSource).toBeUndefined();
+    expect(parsedLegacy.sessionSettings?.legacySaveLoadingDisabled).toBe(true);
+    expect(parsedLegacy.hasCheatCodeData).toBe(true);
+    expect(parsedLegacy.cheatCodes).toEqual([]);
+    expect(parsedLegacy.hasSaveData).toBe(false);
 
-    // 16-byte SessionSettings + CheatCode + SaveData
+    // Non-legacy SessionSettings with omitted saveSource defaults to SaveSource.Own (0) and auto-declares 0x0E
+    const defaultSourceCore = makeCoreOnlyReplay({
+      sessionSettings: {
+        countPerOp: 1,
+        countPerOpDenomPot: 0,
+        siDmaDuration: -1,
+        expansionPak: true,
+        saveType: 2,
+        randomizeInterrupt: false,
+      },
+    });
+    const parsedDefault = await parseReplay(
+      await serializeReplay(defaultSourceCore),
+    );
+    expect(parsedDefault.hasSaveData).toBe(true);
+    expect(parsedDefault.sessionSettings?.saveSource).toBe(SaveSource.Own);
+    expect(
+      parsedDefault.sessionSettings?.legacySaveLoadingDisabled,
+    ).toBeUndefined();
+
+    // Modern SessionSettings + CheatCode + SaveData
     const v2Core = makeCoreOnlyReplay({
       sessionSettings: {
         countPerOp: 1,
@@ -726,9 +748,32 @@ describe("serializeReplay -> parseReplay round trip", () => {
     const parsedV2 = await parseReplay(await serializeReplay(v2Core));
     expect(parsedV2.header.familyVersion).toBe(0);
     expect(parsedV2.sessionSettings?.saveSource).toBe(SaveSource.Own);
+    expect(parsedV2.sessionSettings?.legacySaveLoadingDisabled).toBeUndefined();
     expect(parsedV2.cheatCodes).toEqual(v2Core.cheatCodes);
     expect(parsedV2.saveData).toEqual(v2Core.saveData);
-    expect(parsedV2.hasRemixSettingsEvent).toBe(false);
+    expect(parsedV2.hasSaveData).toBe(true);
+    expect(parsedV2.hasRemixSettings).toBe(false);
     expect(parsedV2.remixSettings).toBeNull();
+  });
+
+  it("round-trips malformed RemixSettings kind 0 as totalCount == 0 (unknown marker)", async () => {
+    const input = makeReplay({
+      remixSettings: {
+        toggles: null,
+        togglesCaptureSource: null,
+        cssDebugMenu: new Array<number>(76).fill(0),
+        cssDebugMenuCaptureSource: RemixSettingsCaptureSource.SceneSwitch,
+        modeGlobals: [0x00f7, ...new Array<number>(21).fill(0)],
+        modeGlobalsCaptureSource: RemixSettingsCaptureSource.SceneSwitch,
+        malformedKinds: [0],
+      },
+    });
+    const parsed = await parseReplay(await serializeReplay(input));
+    expect(parsed.header.familyVersion).toBe(5);
+    expect(parsed.remixSettings?.toggles).toBeNull();
+    expect(parsed.remixSettings?.togglesCaptureSource).toBe(0);
+    expect(parsed.remixSettings?.malformedKinds).toEqual([]);
+    expect(parsed.remixSettings?.cssDebugMenu).toHaveLength(76);
+    expect(parsed.remixSettings?.modeGlobals?.[0]).toBe(0x00f7);
   });
 });

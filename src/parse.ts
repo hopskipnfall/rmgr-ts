@@ -13,12 +13,10 @@ import {
   MATCH_SETTINGS_SIZE_FAMILY_V2,
   MATCH_SETTINGS_SIZE_FAMILY_V3,
   MATCH_SETTINGS_SIZE_FAMILY_V5,
-  MATCH_SETTINGS_SIZE_FAMILY_V5_SCENE_FC,
   MIN_READABLE_FORMAT_VERSION,
   PLAYER_NAME_WIDTH,
   REMIX_SETTINGS_CHUNK_ELEMENTS,
   SAVE_DATA_CHUNK_BYTES,
-  SESSION_SETTINGS_SIZE_V2,
   SMASH_64_FAMILY,
   STATE_FRAME_SIZE_SCHEMA_1,
   SaveDataKind,
@@ -161,7 +159,7 @@ function parseMatchStart(reader: BinaryReader): MatchStart {
 
 function parseSessionSettings(
   reader: BinaryReader,
-  declaredSize: number,
+  hasSaveData: boolean,
 ): SessionSettings {
   const countPerOp = reader.readU32();
   const countPerOpDenomPot = reader.readU32();
@@ -169,6 +167,7 @@ function parseSessionSettings(
   const expansionPak = reader.readU8() !== 0;
   const saveType = reader.readU8();
   const randomizeInterrupt = reader.readU8() !== 0;
+  const rawByte0F = reader.readU8();
   const base: SessionSettings = {
     countPerOp,
     countPerOpDenomPot,
@@ -177,9 +176,12 @@ function parseSessionSettings(
     saveType,
     randomizeInterrupt,
   };
-  if (declaredSize < SESSION_SETTINGS_SIZE_V2) return base;
-  const saveSource = reader.readU8();
-  return { ...base, saveSource };
+  // Per docs/RMGR_SPEC.md §4.4, byte 0x0F is `saveSource` when `SaveData`
+  // (0x0E) is declared in `EventPayloads`, and the legacy `saveLoadingDisabled`
+  // flag when `0x0A` is declared without `0x0E`.
+  return hasSaveData
+    ? { ...base, saveSource: rawByte0F }
+    : { ...base, legacySaveLoadingDisabled: rawByte0F !== 0 };
 }
 
 function parseCheatCode(reader: BinaryReader): CheatCode {
@@ -252,9 +254,9 @@ function parseRemixSettingsChunk(reader: BinaryReader): RawRemixSettingsChunk {
  * `declaredSize` is this file's own EventPayloads size for MatchSettings:
  * trailing fields added across schema 3 / family v1 (75 bytes: rngSeed +
  * Remix toggles), family v2 (76 bytes: teamAttack), family v3/v4 (87 bytes:
- * sceneSeed*), and family v5 (91 bytes: sceneFrameCounter; 99 bytes:
- * itemToggles) are only read when `declaredSize` includes them, so older
- * files parse without inventing absent fields.
+ * sceneSeed*), and family v5 (99 bytes: sceneFrameCounter + itemToggles) are
+ * only read when `declaredSize` includes them, so older files parse without
+ * inventing absent fields.
  */
 function parseMatchSettings(
   reader: BinaryReader,
@@ -361,22 +363,15 @@ function parseMatchSettings(
     sceneSeedDraws,
     sceneSeedPrev,
   };
-  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V5_SCENE_FC) {
+  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V5) {
     return withSceneSeed;
   }
 
   const sceneFrameCounter = reader.readU32();
-  const withSceneFrameCounter: MatchSettings = {
-    ...withSceneSeed,
-    sceneFrameCounter,
-  };
-  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V5) {
-    return withSceneFrameCounter;
-  }
-
   const itemToggles = reader.readBigU64();
   return {
-    ...withSceneFrameCounter,
+    ...withSceneSeed,
+    sceneFrameCounter,
     itemToggles,
   };
 }
@@ -667,9 +662,9 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   let sessionSettings: SessionSettings | null = null;
   const cheatCodes: CheatCode[] = [];
   let hasCheatCodeData: boolean;
-  let hasSaveDataEvent: boolean;
+  let hasSaveData: boolean;
   let matchSettings: MatchSettings | null = null;
-  let hasRemixSettingsEvent: boolean;
+  let hasRemixSettings: boolean;
   let matchEnd: MatchEnd | undefined;
   let matchResult: MatchResult | null = null;
   let hasPauseData: boolean;
@@ -786,10 +781,9 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     }
     const declaredSizes = parseEventPayloads(reader);
     hasCheatCodeData = declaredSizes.has(EventCode.CheatCode);
-    hasSaveDataEvent = declaredSizes.has(EventCode.SaveData);
+    hasSaveData = declaredSizes.has(EventCode.SaveData);
     hasPauseData = isSmash64 && declaredSizes.has(EventCode.PauseFrame);
-    hasRemixSettingsEvent =
-      isSmash64 && declaredSizes.has(EventCode.RemixSettings);
+    hasRemixSettings = isSmash64 && declaredSizes.has(EventCode.RemixSettings);
 
     const skipUnknownEvent = (code: number): void => {
       const size = declaredSizes.get(code);
@@ -856,7 +850,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
             "SessionSettings",
           );
           sessionSettings = readKnownPayload(reader, sessionSettingsSize, (r) =>
-            parseSessionSettings(r, sessionSettingsSize),
+            parseSessionSettings(r, hasSaveData),
           );
           break;
         }
@@ -1298,6 +1292,9 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   const saveData: SaveDataGroup[] = saveGroups.filter(
     (g) => !invalidSaveKinds.has(g.kind),
   );
+  const malformedSaveDataKinds: readonly number[] = [...invalidSaveKinds].sort(
+    (a, b) => a - b,
+  );
 
   let remixSettings: RemixSettingsData | null = null;
   if (sawKnownRemixSettings) {
@@ -1324,10 +1321,11 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     cheatCodes,
     hasCheatCodeData,
     saveData,
-    hasSaveDataEvent,
+    hasSaveData,
+    malformedSaveDataKinds,
     matchSettings,
     remixSettings,
-    hasRemixSettingsEvent,
+    hasRemixSettings,
     frames,
     countdownFrames,
     pauses,

@@ -154,22 +154,10 @@ export const MATCH_SETTINGS_SIZE_FAMILY_V3 = 87;
 export const MATCH_SETTINGS_SIZE_FAMILY_V4 = 87;
 
 /**
- * Intermediate `MatchSettings` payload size in `smash64` family v5, ending
- * after `sceneFrameCounter` (before `itemToggles`).
- */
-export const MATCH_SETTINGS_SIZE_FAMILY_V5_SCENE_FC = 91;
-
-/**
  * `MatchSettings`'s full payload size in `smash64` family v5, ending after
  * `itemToggles`.
  */
 export const MATCH_SETTINGS_SIZE_FAMILY_V5 = 99;
-
-/** `SessionSettings` payload size without `saveSource` (15 bytes). */
-export const SESSION_SETTINGS_SIZE_V1 = 15;
-
-/** `SessionSettings` payload size including `saveSource` (16 bytes). */
-export const SESSION_SETTINGS_SIZE_V2 = 16;
 
 /** `CheatCode.cheatIndex` sentinel meaning "no cheats from this frame on" (§4.5). */
 export const CHEAT_INDEX_NONE = 0xffff;

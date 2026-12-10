@@ -14,12 +14,11 @@ import {
   PLAYER_NAME_WIDTH,
   REMIX_SETTINGS_CHUNK_ELEMENTS,
   SAVE_DATA_CHUNK_BYTES,
-  SESSION_SETTINGS_SIZE_V1,
-  SESSION_SETTINGS_SIZE_V2,
   SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
   RemixSettingsKind,
   SaveDataKind,
+  SaveSource,
   gameEndReasonToWire,
   handicapModeToWire,
   slotTypeToWire,
@@ -76,7 +75,7 @@ function isValidU32(value: number): boolean {
 interface EventPayloadsOptions {
   readonly isSmash64: boolean;
   readonly familyVersion: number;
-  readonly sessionSettingsSize: number | null;
+  readonly includeSessionSettings: boolean;
   readonly includeCheatCode: boolean;
   readonly includeSaveData: boolean;
 }
@@ -91,8 +90,11 @@ function writeEventPayloads(
     [EventCode.InputFrame, EVENT_PAYLOAD_SIZES[EventCode.InputFrame]],
     [EventCode.MatchEnd, EVENT_PAYLOAD_SIZES[EventCode.MatchEnd]],
   ];
-  if (options.sessionSettingsSize !== null) {
-    entries.push([EventCode.SessionSettings, options.sessionSettingsSize]);
+  if (options.includeSessionSettings) {
+    entries.push([
+      EventCode.SessionSettings,
+      EVENT_PAYLOAD_SIZES[EventCode.SessionSettings],
+    ]);
   }
   if (options.includeCheatCode) {
     entries.push([
@@ -154,8 +156,40 @@ function writeMatchStart(w: BinaryWriter, matchStart: MatchStart): void {
 function writeSessionSettings(
   w: BinaryWriter,
   settings: SessionSettings,
-  size: number,
 ): void {
+  if (!isValidU32(settings.countPerOp)) {
+    throw new Error(
+      `invalid SessionSettings.countPerOp (${settings.countPerOp}): must be an integer in 0..${MAX_U32}`,
+    );
+  }
+  if (!isValidU32(settings.countPerOpDenomPot)) {
+    throw new Error(
+      `invalid SessionSettings.countPerOpDenomPot (${settings.countPerOpDenomPot}): must be an integer in 0..${MAX_U32}`,
+    );
+  }
+  if (!isValidI32(settings.siDmaDuration)) {
+    throw new Error(
+      `invalid SessionSettings.siDmaDuration (${settings.siDmaDuration}): must be an integer in ${MIN_I32}..${MAX_I32}`,
+    );
+  }
+  if (!isValidU8(settings.saveType)) {
+    throw new Error(
+      `invalid SessionSettings.saveType (${settings.saveType}): must be an integer in 0..${MAX_U8}`,
+    );
+  }
+  if (settings.saveSource !== undefined && !isValidU8(settings.saveSource)) {
+    throw new Error(
+      `invalid SessionSettings.saveSource (${settings.saveSource}): must be an integer in 0..${MAX_U8}`,
+    );
+  }
+
+  const byte0F =
+    settings.legacySaveLoadingDisabled !== undefined
+      ? settings.legacySaveLoadingDisabled
+        ? 1
+        : 0
+      : (settings.saveSource ?? SaveSource.Own);
+
   w.writeU8(EventCode.SessionSettings);
   w.writeU32(settings.countPerOp);
   w.writeU32(settings.countPerOpDenomPot);
@@ -163,9 +197,7 @@ function writeSessionSettings(
   w.writeU8(settings.expansionPak ? 1 : 0);
   w.writeU8(settings.saveType);
   w.writeU8(settings.randomizeInterrupt ? 1 : 0);
-  if (size >= SESSION_SETTINGS_SIZE_V2) {
-    w.writeU8(settings.saveSource ?? 0);
-  }
+  w.writeU8(byte0F);
 }
 
 function writeCheatCode(w: BinaryWriter, cheat: CheatCode): void {
@@ -298,8 +330,31 @@ function writeRemixSettingsKind(
 }
 
 function writeRemixSettings(w: BinaryWriter, rs: RemixSettingsData): void {
+  const malformed = new Set(rs.malformedKinds);
+  if (
+    malformed.has(RemixSettingsKind.CssDebugMenu) ||
+    malformed.has(RemixSettingsKind.ModeGlobals)
+  ) {
+    const blocked = [
+      ...(malformed.has(RemixSettingsKind.CssDebugMenu) ? [1] : []),
+      ...(malformed.has(RemixSettingsKind.ModeGlobals) ? [2] : []),
+    ];
+    throw new Error(
+      `refusing to serialize RemixSettings with malformed kind(s) [${blocked.join(", ")}]: ` +
+        `kind 1 and kind 2 have no on-wire invalid marker and cannot be silently dropped`,
+    );
+  }
+
   // Emit kinds 0, 1, 2 in that order directly after MatchSettings (§5.8).
-  if (rs.toggles !== null) {
+  if (malformed.has(RemixSettingsKind.Toggles)) {
+    // Emit kind 0 as totalCount = 0 (1 all-zero chunk — the spec's invalid marker).
+    writeRemixSettingsKind(
+      w,
+      RemixSettingsKind.Toggles,
+      rs.togglesCaptureSource ?? 0,
+      [],
+    );
+  } else if (rs.toggles !== null) {
     writeRemixSettingsKind(
       w,
       RemixSettingsKind.Toggles,
@@ -417,9 +472,14 @@ function writeMatchSettings(
       );
     }
     const itemToggles = settings.itemToggles ?? 0n;
+    if (typeof itemToggles !== "bigint") {
+      throw new TypeError(
+        `invalid MatchSettings.itemToggles (${String(itemToggles)}): expected a bigint in 0n..${MAX_U64}n`,
+      );
+    }
     if (itemToggles < 0n || itemToggles > MAX_U64) {
-      throw new Error(
-        `invalid MatchSettings.itemToggles (${itemToggles}): must be a bigint in 0..${MAX_U64}`,
+      throw new RangeError(
+        `invalid MatchSettings.itemToggles (${itemToggles}): must be a bigint in 0n..${MAX_U64}n`,
       );
     }
     w.writeU32(sceneFrameCounter);
@@ -623,7 +683,7 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * `matchResult` to write a `smash64` family file:
  * - `familyVersion` is written as `SMASH_64_FAMILY_VERSION` (`5`, declaring
  *   `PauseFrame` `0x0D` and `RemixSettings` `0x0F`, and writing the 99-byte
- *   `MatchSettings`) when the replay carries v5 data (`hasRemixSettingsEvent:
+ *   `MatchSettings`) when the replay carries v5 data (`hasRemixSettings:
  *   true`, non-null `remixSettings`, `matchSettings.sceneFrameCounter`, or
  *   `matchSettings.itemToggles`);
  * - `4` (declaring `PauseFrame` `0x0D` and writing the 87-byte
@@ -633,8 +693,14 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * - `3` (without declaring `0x0D` or `0x0F`) otherwise so re-serializing a v3
  *   file preserves v3 semantics.
  * Core optional events (`sessionSettings`, `cheatCodes`/`hasCheatCodeData`,
- * `saveData`/`hasSaveDataEvent`) are declared and emitted immediately after
- * `MatchStart` when present, for both `smash64` and core-only files.
+ * `saveData`/`hasSaveData`) are declared and emitted immediately after
+ * `MatchStart` when present, for both `smash64` and core-only files. Per
+ * `docs/RMGR_SPEC.md` §4.4, non-legacy `sessionSettings` (when
+ * `legacySaveLoadingDisabled` is omitted) always declares `SaveData` (`0x0E`)
+ * even with zero `SaveData` events and defaults an omitted `saveSource` to
+ * `SaveSource.Own` (`0`). Passing `remixSettings` whose `malformedKinds`
+ * contains `1` or `2` throws rather than silently dropping those kinds;
+ * `malformedKinds` containing `0` emits `kind 0` as `totalCount = 0`.
  * Omit `gameFamily`, `matchSettings`, and `matchResult` (or pass
  * `gameFamily: ""`) to write a core-only (game-agnostic) file - in that case
  * `familyVersion` is written as `0`, and every frame's `state`/`items`/
@@ -706,42 +772,71 @@ export async function serializeReplay(
   }
   const includeCheatCode = replay.hasCheatCodeData === true || hasCheats;
 
-  const hasSaveData =
+  const hasSaveDataGroups =
     replay.saveData !== undefined && replay.saveData.length > 0;
-  if (replay.hasSaveDataEvent === false && hasSaveData) {
+  if (replay.hasSaveData === false && hasSaveDataGroups) {
     throw new Error(
-      "cannot set hasSaveDataEvent to false when saveData is non-empty",
+      "cannot set hasSaveData to false when saveData is non-empty",
     );
   }
-  const includeSaveData = replay.hasSaveDataEvent === true || hasSaveData;
 
   const sessionSettings = replay.sessionSettings ?? null;
-  const sessionSettingsSize =
-    sessionSettings === null
-      ? null
-      : sessionSettings.saveSource !== undefined
-        ? SESSION_SETTINGS_SIZE_V2
-        : SESSION_SETTINGS_SIZE_V1;
+  const isLegacySessionSettings =
+    sessionSettings !== null &&
+    sessionSettings.legacySaveLoadingDisabled !== undefined;
+  if (
+    sessionSettings !== null &&
+    sessionSettings.saveSource !== undefined &&
+    sessionSettings.legacySaveLoadingDisabled !== undefined
+  ) {
+    throw new Error(
+      "SessionSettings cannot specify both saveSource and legacySaveLoadingDisabled",
+    );
+  }
+  if (
+    isLegacySessionSettings &&
+    (replay.hasSaveData === true || hasSaveDataGroups)
+  ) {
+    throw new Error(
+      "SessionSettings.legacySaveLoadingDisabled cannot be combined with SaveData (0x0E) — use saveSource instead",
+    );
+  }
+  if (
+    sessionSettings !== null &&
+    !isLegacySessionSettings &&
+    replay.hasSaveData === false
+  ) {
+    throw new Error(
+      "cannot set hasSaveData to false when writing non-legacy SessionSettings (docs/RMGR_SPEC.md §4.4 requires declaring 0x0E for saveSource)",
+    );
+  }
+  // Per docs/RMGR_SPEC.md §4.4, any writer that writes `saveSource` (including
+  // non-legacy SessionSettings defaulting to SaveSource.Own) must declare 0x0E
+  // in EventPayloads, even when zero SaveData events are emitted.
+  const includeSaveData =
+    replay.hasSaveData === true ||
+    hasSaveDataGroups ||
+    (sessionSettings !== null && !isLegacySessionSettings);
 
-  const hasRemixSettings =
+  const hasRemixSettingsObj =
     replay.remixSettings !== undefined && replay.remixSettings !== null;
   const hasV5MatchSettings =
     replay.matchSettings?.sceneFrameCounter !== undefined ||
     replay.matchSettings?.itemToggles !== undefined;
   if (
     isSmash64 &&
-    replay.hasRemixSettingsEvent === false &&
-    (hasRemixSettings || hasV5MatchSettings)
+    replay.hasRemixSettings === false &&
+    (hasRemixSettingsObj || hasV5MatchSettings)
   ) {
     throw new Error(
-      "cannot set hasRemixSettingsEvent to false when v5-only data (remixSettings, sceneFrameCounter, or itemToggles) is present",
+      "cannot set hasRemixSettings to false when v5-only data (remixSettings, sceneFrameCounter, or itemToggles) is present",
     );
   }
 
   const hasV5Data =
     isSmash64 &&
-    (replay.hasRemixSettingsEvent === true ||
-      hasRemixSettings ||
+    (replay.hasRemixSettings === true ||
+      hasRemixSettingsObj ||
       hasV5MatchSettings);
 
   if (
@@ -787,13 +882,13 @@ export async function serializeReplay(
   writeEventPayloads(eventStream, {
     isSmash64,
     familyVersion,
-    sessionSettingsSize,
+    includeSessionSettings: sessionSettings !== null,
     includeCheatCode,
     includeSaveData,
   });
   writeMatchStart(eventStream, replay.matchStart);
-  if (sessionSettings !== null && sessionSettingsSize !== null) {
-    writeSessionSettings(eventStream, sessionSettings, sessionSettingsSize);
+  if (sessionSettings !== null) {
+    writeSessionSettings(eventStream, sessionSettings);
   }
   for (const cheat of replay.cheatCodes ?? []) {
     writeCheatCode(eventStream, cheat);

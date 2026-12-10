@@ -165,12 +165,12 @@ function readPortValues(arr: readonly number[], item: number): PortValues {
 }
 
 /**
- * Parses `RemixSettings` `kind 1` into a typed `RemixCssDebugMenu` object with
+ * Returns `RemixSettings` `kind 1` as a typed `RemixCssDebugMenu` object with
  * all 19 named `[P1, P2, P3, P4]` per-port override tuples (`docs/RMGR_SPEC.md`
  * §5.8). Returns `null` if `cssDebugMenu` is missing or has fewer than 76
  * elements.
  */
-export function parseRemixCssDebugMenu(
+export function getRemixCssDebugMenu(
   remixSettings: RemixSettingsData | null | undefined,
 ): RemixCssDebugMenu | null {
   const arr = remixSettings?.cssDebugMenu;
@@ -201,12 +201,12 @@ export function parseRemixCssDebugMenu(
 }
 
 /**
- * Parses `RemixSettings` `kind 2` into a typed `RemixModeGlobals` object
+ * Returns `RemixSettings` `kind 2` as a typed `RemixModeGlobals` object
  * (`docs/RMGR_SPEC.md` §5.8), including both raw `staminaTotalHp` (`HP - 1`)
  * and human-readable `staminaHp` (`staminaTotalHp + 1`). Returns `null` if
  * `modeGlobals` is missing or has fewer than 22 elements.
  */
-export function parseRemixModeGlobals(
+export function getRemixModeGlobals(
   remixSettings: RemixSettingsData | null | undefined,
 ): RemixModeGlobals | null {
   const g = remixSettings?.modeGlobals;
@@ -249,11 +249,11 @@ export function parseRemixModeGlobals(
  * Looks up a named `SmashRemix2.0.1` `kind 0` toggle value by key
  * (`REMIX_2_0_1_TOGGLE_INDEX`, `docs/RMGR_SPEC.md` §8.8).
  *
- * Accepts either a full `Replay` (verifying `header.goodName ===
- * "SmashRemix2.0.1"` in addition to `sramRevision`) or a `RemixSettingsData`
- * directly. Returns `undefined` when `toggles` is `null` (missing, malformed,
- * or `totalCount === 0` unknown), when `goodName` is not `"SmashRemix2.0.1"`,
- * or when `modeGlobals` is present with an `sramRevision` other than `0x00F7`.
+ * Accepts either a full `Replay` (also verifying `header.goodName ===
+ * "SmashRemix2.0.1"`) or a `RemixSettingsData` directly. Strictly requires
+ * `toggles` to be non-null with length `REMIX_2_0_1_TOGGLE_COUNT` (`531`) AND
+ * `modeGlobals` to be present with `modeGlobals[0] ===
+ * REMIX_2_0_1_SRAM_REVISION` (`0x00F7`); otherwise returns `undefined`.
  */
 export function getRemix201Toggle(
   source: Replay | RemixSettingsData | null | undefined,
@@ -269,10 +269,12 @@ export function getRemix201Toggle(
   } else {
     rs = source;
   }
-  if (!rs?.toggles) return undefined;
+  if (!rs?.toggles || rs.toggles.length !== REMIX_2_0_1_TOGGLE_COUNT) {
+    return undefined;
+  }
   if (
-    rs.modeGlobals &&
-    rs.modeGlobals.length > 0 &&
+    !rs.modeGlobals ||
+    rs.modeGlobals.length === 0 ||
     rs.modeGlobals[RemixModeGlobalIndex.SramRevision] !==
       REMIX_2_0_1_SRAM_REVISION
   ) {
