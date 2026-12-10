@@ -96,14 +96,16 @@ export interface MatchSettings {
   readonly teamAttack?: boolean;
   /**
    * `sSYUtilsRandomSeed` read at the switch to the VS battle screen (`0x16`),
-   * before stage setup ran (`docs/RMGR_SPEC.md` §5.1). `0` when
-   * `sceneSeedValid` is `false`. Present from `smash64` family v3; absent in
-   * family v2 and earlier.
+   * before stage setup ran (`docs/RMGR_SPEC.md` §5.1). Written whenever a
+   * screen switch was observed (`0` when no switch was seen; check
+   * `sceneSeedValid` to know whether the self-check verified it). Present from
+   * `smash64` family v3; absent in family v2 and earlier.
    */
   readonly sceneSeed?: number;
   /**
    * `true` if `sceneSeed` was captured at the screen switch and passed the
-   * recorder's self-check; `false` if unknown. Present from `smash64` family v3.
+   * recorder's self-check; `false` if no switch was seen or the capture was
+   * not verified. Present from `smash64` family v3.
    */
   readonly sceneSeedValid?: boolean;
   /**
