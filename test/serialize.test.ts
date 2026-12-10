@@ -12,7 +12,11 @@ import { serializeReplay } from "../src/serialize.js";
 import type { SerializableReplay } from "../src/types.js";
 import {
   makeCoreOnlyReplay,
+  makeFrame,
   makeGameplaySettings,
+  makePauseSpan,
+  makePausedFrame,
+  makeReplay,
   makeStageSettings,
 } from "./fixtures.js";
 
@@ -37,13 +41,18 @@ const FIXTURE_RECORDED_AT_EPOCH_MILLIS = 1_766_000_000_000;
  */
 function buildExpectedEventBytes(): Uint8Array {
   const EVENT_STREAM_SIZE =
-    26 /* EventPayloads: code(1) + count(1) + 8 entries * 3 bytes each (24) */ +
+    32 /* EventPayloads: code(1) + count(1) + 10 entries * 3 bytes each (30) */ +
     (1 + 132) /* MatchStart */ +
-    (1 + 75) /* MatchSettings */ +
-    (1 + 9) /* InputFrame */ +
-    (1 + 71) /* StateFrame */ +
+    (1 + 87) /* MatchSettings (family v4) */ +
+    (1 + 9) /* InputFrame (countdown frame -1) */ +
+    (1 + 71) /* StateFrame (countdown frame -1) */ +
+    (1 + 8) /* RngSeed (countdown frame -1) */ +
+    (1 + 9) /* InputFrame (ongoing frame 0) */ +
+    (1 + 71) /* StateFrame (ongoing frame 0) */ +
+    (1 + 8) /* RngSeed (ongoing frame 0) */ +
     (1 + 33) /* ItemUpdate */ +
     (1 + 5) /* StageHazardUpdate */ +
+    4 * (1 + 14) /* PauseFrame (after frame 0, pauseIndex 0, ports 0-3) */ +
     (1 + 5) /* MatchEnd */ +
     (1 + 4); /* MatchResult */
 
@@ -84,7 +93,7 @@ function buildExpectedEventBytes(): Uint8Array {
 
   // --- EventPayloads (0x01) ---
   putU8(0x01);
-  putU8(8); // 8 declared entries (3 core + 5 smash64)
+  putU8(10); // 10 declared entries (3 core + 7 smash64)
   putU8(0x02);
   putU16(132); // MatchStart
   putU8(0x03);
@@ -98,9 +107,13 @@ function buildExpectedEventBytes(): Uint8Array {
   putU8(0x07);
   putU16(5); // StageHazardUpdate
   putU8(0x08);
-  putU16(75); // MatchSettings
+  putU16(87); // MatchSettings
   putU8(0x09);
   putU16(4); // MatchResult
+  putU8(0x0c);
+  putU16(8); // RngSeed
+  putU8(0x0d);
+  putU16(14); // PauseFrame
 
   // --- MatchStart (0x02) ---
   putU8(0x02);
@@ -189,6 +202,53 @@ function buildExpectedEventBytes(): Uint8Array {
   putU8(0); // dragonKingHUD
   putU8(0); // cameraMode
   putU8(1); // yoshiIslandCloudAnims = On
+  // family v2+ (0x4B)
+  putU8(1); // teamAttack = on
+  // family v3+ (0x4C..0x56)
+  putI32(0x11223344); // sceneSeed
+  putU8(1); // sceneSeedValid
+  putU16(12); // sceneSeedDraws
+  putI32(0x11223344); // sceneSeedPrev
+
+  // --- Countdown InputFrame (0x03), frame -1, port 0 ---
+  putU8(0x03);
+  putI32(-1); // frame
+  putU8(0); // port
+  putU16(0x1000); // buttons: Start held during countdown (raw device state)
+  putI8(95); // raw unclamped stickX
+  putI8(-90); // raw unclamped stickY
+
+  // --- Countdown StateFrame (0x04), frame -1, port 0 ---
+  putU8(0x04);
+  putI32(-1); // frame
+  putU8(0); // port
+  putU8(0x0b); // characterId
+  putU16(0x0005); // actionStateId (Entry)
+  putF32(0.0); // positionX
+  putF32(0.0); // positionY
+  putI32(1); // facingDirection
+  putF32(0.0); // velocityX
+  putF32(0.0); // velocityY
+  putU32(0); // damagePercent
+  putI8(2); // stocksRemaining
+  putU8(0); // jumpsRemaining
+  putU8(0); // groundedState (0 = grounded)
+  putU8(1); // hurtboxState (normal)
+  putU16(0); // hitstunCounter
+  putU32(0); // actionFrameCounter
+  putU32(0); // comboHitCount
+  putU32(0); // comboDamage
+  putF32(1.0); // scaleX
+  putF32(1.0); // scaleY
+  putI32(0); // characterSpecific
+  putI32(55); // shieldHealth
+  putU8(1); // specialHitStatus
+  putF32(0.0); // knockbackResist
+
+  // --- RngSeed (0x0C), frame -1 ---
+  putU8(0x0c);
+  putI32(-1); // frame
+  putI32(0x12345678); // seed
 
   // --- InputFrame (0x03), frame 0, port 0 ---
   putU8(0x03);
@@ -225,6 +285,11 @@ function buildExpectedEventBytes(): Uint8Array {
   putU8(2); // specialHitStatus (respawn invincibility)
   putF32(140.0); // knockbackResist
 
+  // --- RngSeed (0x0C), frame 0 ---
+  putU8(0x0c);
+  putI32(0); // frame
+  putI32(-0x12345678); // seed
+
   // --- ItemUpdate (0x06), frame 0 ---
   putU8(0x06);
   putI32(0); // frame
@@ -241,6 +306,18 @@ function buildExpectedEventBytes(): Uint8Array {
   putU8(0x07);
   putI32(0); // frame
   putU8(0x03); // hazardFlags: Whispy blowing right
+
+  // --- PauseFrame (0x0D), after frame 0, pauseIndex 0, ports 0..3 ---
+  for (let port = 0; port < 4; port++) {
+    putU8(0x0d);
+    putI32(0); // frame (last ongoing frame before pause)
+    putU32(0); // pauseIndex
+    putU8(port); // port
+    putU16(port === 1 ? 0x1000 : 0); // buttons (port 1 tapped Start)
+    putI8(port === 1 ? 85 : 0); // raw stickX
+    putI8(port === 1 ? -40 : 0); // raw stickY
+    putU8(1); // pausingPort
+  }
 
   // --- MatchEnd (0x05) ---
   putU8(0x05);
@@ -297,7 +374,57 @@ const FIXTURE: SerializableReplay = {
       stageSelectLayout: 1,
       yoshiIslandCloudAnims: 1,
     }),
+    teamAttack: true,
+    sceneSeed: 0x11223344,
+    sceneSeedValid: true,
+    sceneSeedDraws: 12,
+    sceneSeedPrev: 0x11223344,
   },
+  countdownFrames: [
+    {
+      frame: -1,
+      ports: {
+        0: {
+          input: {
+            frame: -1,
+            port: 0,
+            buttons: 0x1000,
+            stickX: 95,
+            stickY: -90,
+          },
+          state: {
+            frame: -1,
+            port: 0,
+            characterId: 0x0b,
+            actionStateId: 0x0005,
+            positionX: 0.0,
+            positionY: 0.0,
+            facingDirection: 1,
+            velocityX: 0.0,
+            velocityY: 0.0,
+            damagePercent: 0,
+            stocksRemaining: 2,
+            jumpsRemaining: 0,
+            grounded: true,
+            hurtboxState: 1,
+            hitstunCounter: 0,
+            actionFrameCounter: 0,
+            comboHitCount: 0,
+            comboDamage: 0,
+            scaleX: 1.0,
+            scaleY: 1.0,
+            characterSpecific: 0,
+            shieldHealth: 55,
+            specialHitStatus: 1,
+            knockbackResist: 0.0,
+          },
+        },
+      },
+      items: [],
+      hazardFlags: 0,
+      rngSeed: 0x12345678,
+    },
+  ],
   frames: [
     {
       frame: 0,
@@ -352,6 +479,58 @@ const FIXTURE: SerializableReplay = {
         },
       ],
       hazardFlags: 0x03,
+      rngSeed: -0x12345678,
+    },
+  ],
+  pauses: [
+    {
+      afterFrame: 0,
+      pausingPort: 1,
+      frames: [
+        {
+          frame: 0,
+          pauseIndex: 0,
+          pausingPort: 1,
+          ports: {
+            0: {
+              frame: 0,
+              pauseIndex: 0,
+              port: 0,
+              buttons: 0,
+              stickX: 0,
+              stickY: 0,
+              pausingPort: 1,
+            },
+            1: {
+              frame: 0,
+              pauseIndex: 0,
+              port: 1,
+              buttons: 0x1000,
+              stickX: 85,
+              stickY: -40,
+              pausingPort: 1,
+            },
+            2: {
+              frame: 0,
+              pauseIndex: 0,
+              port: 2,
+              buttons: 0,
+              stickX: 0,
+              stickY: 0,
+              pausingPort: 1,
+            },
+            3: {
+              frame: 0,
+              pauseIndex: 0,
+              port: 3,
+              buttons: 0,
+              stickX: 0,
+              stickY: 0,
+              pausingPort: 1,
+            },
+          },
+        },
+      ],
     },
   ],
   matchEnd: { finalFrame: 0, endReason: "normal" },
@@ -409,14 +588,28 @@ describe("serializeReplay wire format", () => {
     expect(bytes.byteLength).toBeGreaterThan(HEADER_SIZE);
   });
 
-  it("writes familyVersion 1 for smash64 and 0 for core-only files", async () => {
-    const smashBytes = await serializeReplay(FIXTURE);
-    const smashView = new DataView(
-      smashBytes.buffer,
-      smashBytes.byteOffset,
+  it("writes familyVersion 4 for smash64 with v4 data, 3 for smash64 without v4 data (without 0x0D), and 0 for core-only files", async () => {
+    const smashV4Bytes = await serializeReplay(FIXTURE);
+    const smashV4View = new DataView(
+      smashV4Bytes.buffer,
+      smashV4Bytes.byteOffset,
       HEADER_SIZE,
     );
-    expect(smashView.getUint16(0x05, true)).toBe(SMASH_64_FAMILY_VERSION);
+    expect(smashV4View.getUint16(0x05, true)).toBe(SMASH_64_FAMILY_VERSION);
+
+    const smashV3Bytes = await serializeReplay(makeReplay());
+    const smashV3View = new DataView(
+      smashV3Bytes.buffer,
+      smashV3Bytes.byteOffset,
+      HEADER_SIZE,
+    );
+    expect(smashV3View.getUint16(0x05, true)).toBe(3);
+    const v3CompLen = smashV3View.getUint32(0x84, true);
+    const v3Events = await inflate(
+      smashV3Bytes.subarray(HEADER_SIZE, HEADER_SIZE + v3CompLen),
+    );
+    expect(v3Events[0]).toBe(0x01); // EventPayloads
+    expect(v3Events[1]).toBe(9); // 3 core + 6 smash64 v3 (no 0x0D PauseFrame)
 
     const coreBytes = await serializeReplay(makeCoreOnlyReplay());
     const coreView = new DataView(
@@ -425,6 +618,162 @@ describe("serializeReplay wire format", () => {
       HEADER_SIZE,
     );
     expect(coreView.getUint16(0x05, true)).toBe(0);
+  });
+
+  it("rejects countdownFrames entries with frame >= 0", async () => {
+    await expect(
+      serializeReplay(
+        makeReplay({
+          countdownFrames: [makeFrame(0)],
+        }),
+      ),
+    ).rejects.toThrow(
+      /countdownFrames must only contain negative frame numbers/,
+    );
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          countdownFrames: [makeFrame(-1), makeFrame(5)],
+        }),
+      ),
+    ).rejects.toThrow(/got frame 5/);
+  });
+
+  it("rejects inconsistent PauseSpan / PausedFrame / PauseFrame fields and duplicate pause spans", async () => {
+    // Mismatched PausedFrame.frame vs PauseSpan.afterFrame
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(1, 0, 0)],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(
+      /PausedFrame\.frame \(1\) does not match PauseSpan\.afterFrame \(0\)/,
+    );
+
+    // Mismatched PausedFrame.pausingPort vs PauseSpan.pausingPort
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, 0, 1)],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(
+      /PausedFrame\.pausingPort \(1\) does not match PauseSpan\.pausingPort \(0\)/,
+    );
+
+    // Mismatched inner PauseFrame.frame
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, 0, 0, { 1: { frame: 2 } })],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(
+      /PauseFrame\.frame \(2\) does not match PauseSpan\.afterFrame \(0\)/,
+    );
+
+    // Mismatched inner PauseFrame.pauseIndex
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, 0, 0, { 0: { pauseIndex: 3 } })],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(
+      /PauseFrame\.pauseIndex \(3\) does not match PausedFrame\.pauseIndex \(0\)/,
+    );
+
+    // Mismatched inner PauseFrame.port vs port key
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, 0, 0, { 0: { port: 2 } })],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/PauseFrame\.port \(2\) does not match port key \(0\)/);
+
+    // Mismatched inner PauseFrame.pausingPort
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, 0, 0, { 0: { pausingPort: 3 } })],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(
+      /PauseFrame\.pausingPort \(3\) does not match PauseSpan\.pausingPort \(0\)/,
+    );
+
+    // Duplicate pauseIndex in one PauseSpan
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, 0, 0), makePausedFrame(0, 0, 0)],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/duplicate PausedFrame pauseIndex 0/);
+
+    // Duplicate PauseSpan for the same afterFrame
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [makePauseSpan(0, 1, 0), makePauseSpan(0, 1, 1)],
+        }),
+      ),
+    ).rejects.toThrow(/duplicate PauseSpan for afterFrame 0/);
+
+    // Contradictory hasPauseData: false with pauses present
+    await expect(
+      serializeReplay(
+        makeReplay({
+          hasPauseData: false,
+          pauses: [makePauseSpan(0, 1, 0)],
+        }),
+      ),
+    ).rejects.toThrow(/hasPauseData to false/);
   });
 
   it("rejects an unsupported gameFamily rather than writing smash64 payloads under it", async () => {
