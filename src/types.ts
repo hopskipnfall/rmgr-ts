@@ -58,15 +58,25 @@ export interface MatchSettings {
   /** Index = port number, 0-3. Meaningless for a port whose `MatchStart.slotType` is `"empty"`. */
   readonly characterId: readonly [number, number, number, number];
   readonly costumeId: readonly [number, number, number, number];
+  /**
+   * The color the game shows for each port: 0 red, 1 blue, 2 yellow,
+   * 3 green, 4 grey (CPU). See `TEAM_COLOR_NAMES`. **Wrong in files
+   * before `smash64` family v2** (the recorder read the wrong byte) - use
+   * `getPortColor()`, which works it out for those.
+   */
   readonly teamColor: readonly [number, number, number, number];
-  /** Only meaningful when `teamsEnabled` is true. */
+  /**
+   * The team ID when `teamsEnabled` is true (0 red, 1 blue, 2 green,
+   * 3 yellow - see `TEAM_NAMES`), the port index when it's false.
+   * Meaningless for an empty port.
+   */
   readonly portTeam: readonly [number, number, number, number];
   /** Only meaningful when `handicapMode !== "off"`. */
   readonly portHandicap: readonly [number, number, number, number];
   /** Meaningless for a `"human"` port. */
   readonly portCpuLevel: readonly [number, number, number, number];
   /**
-   * Always present in format v6 (`smash64` family v1); absent only for legacy
+   * Always present in format v6 (`smash64` family v1+); absent only for legacy
    * v5 recorder schema 1/2 files whose `MatchSettings` is 32 bytes and ends
    * after `portCpuLevel`. `sSYUtilsRandomSeed` (vanilla SSB64 code, unmodified
    * by Remix) captured once at match start. Paired with this match's recorded
@@ -79,7 +89,7 @@ export interface MatchSettings {
   /**
    * Remix's `Toggles.asm` menu-configured mutators - match properties
    * captured once alongside the rest of `MatchSettings`, not per-frame
-   * data. Always present in format v6 (`smash64` family v1, zero-filled for
+   * data. Always present in format v6 (`smash64` family v1+, zero-filled for
    * non-Remix ROMs); absent only for legacy v5 schema 1/2 files. Every value
    * is a raw enum/flag number - see `getRemixSettingValueName()` in
    * `lookups.ts` for what each value means, and `docs/RMGR_SPEC.md`
@@ -122,7 +132,7 @@ export interface MatchSettings {
 
 /**
  * The 31 Gameplay Settings from Remix's `Toggles.asm` - `MatchSettings`
- * (`smash64` family v1; legacy v5 recorder schema 3+). Field order matches the
+ * (`smash64` family v1+; legacy v5 recorder schema 3+). Field order matches the
  * wire layout (`docs/RMGR_SPEC.md` §5.1); every value is a raw enum/flag
  * number - see `getRemixSettingValueName()` in `lookups.ts` for what each
  * value means.
@@ -163,7 +173,7 @@ export interface RemixGameplaySettings {
 
 /**
  * The 8 (core) Stage Settings from Remix's `Toggles.asm` - `MatchSettings`
- * (`smash64` family v1; legacy v5 recorder schema 3+). See
+ * (`smash64` family v1+; legacy v5 recorder schema 3+). See
  * `RemixGameplaySettings`'s doc comment.
  */
 export interface RemixStageSettings {
@@ -246,7 +256,7 @@ export interface StateFrame {
   readonly comboDamage: number;
   /**
    * The fighter's render scale (root joint scale x/y) - always present in
-   * format v6 (`smash64` family v1); absent only for legacy v5 schema-1 files
+   * format v6 (`smash64` family v1+); absent only for legacy v5 schema-1 files
    * whose `StateFrame` is 50 bytes. `1.0` x Remix's Giant/Tiny setting
    * normally, `0` if the recorder couldn't read it. Remix also derives the
    * ECB and ledge-grab reach from this size, and Kirby's aerial up-B can
@@ -256,24 +266,24 @@ export interface StateFrame {
   readonly scaleY?: number;
   /**
    * Per-character hidden state (`docs/RMGR_SPEC.md` §5.2) - always present in
-   * format v6 (`smash64` family v1); absent only for legacy v5 schema-1 files.
+   * format v6 (`smash64` family v1+); absent only for legacy v5 schema-1 files.
    * Samus: stored Charge Shot level 0-7. DK: stored Giant Punch charge 0-10.
    * Kirby: copied fighter's character ID, `8` (Kirby) = none. Not meaningful
    * for other characters.
    */
   readonly characterSpecific?: number;
-  /** Shield health - always present in format v6 (`smash64` family v1); absent only for legacy v5 schema-1 files. */
+  /** Shield health - always present in format v6 (`smash64` family v1+); absent only for legacy v5 schema-1 files. */
   readonly shieldHealth?: number;
   /**
    * Hit status (values as `hurtboxState`) from the timed counters - always
-   * present in format v6 (`smash64` family v1); absent only for legacy v5
+   * present in format v6 (`smash64` family v1+); absent only for legacy v5
    * schema-1 files. `2` during respawn invincibility, `3` during wall-bounce
    * or while trapped in Yoshi's egg.
    */
   readonly specialHitStatus?: number;
   /**
    * Temporary knockback armor (knockback units subtracted from incoming
-   * knockback) - always present in format v6 (`smash64` family v1); absent
+   * knockback) - always present in format v6 (`smash64` family v1+); absent
    * only for legacy v5 schema-1 files. Nonzero only during Yoshi's double
    * jump among the original 12; `0` = none.
    */
@@ -317,7 +327,7 @@ export interface ItemUpdate {
   readonly positionZ: number;
   /**
    * The object's render scale (its DObj's scale x/y) - always present in
-   * format v6 (`smash64` family v1); absent only for legacy v5 schema-1 files
+   * format v6 (`smash64` family v1+); absent only for legacy v5 schema-1 files
    * whose `ItemUpdate` is 25 bytes. Constant for most objects; Samus's Charge
    * Shot grows with charge, `gfx_size / 30` per charge level
    * (`docs/RMGR_SPEC.md` §5.3).

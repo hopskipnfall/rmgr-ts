@@ -411,6 +411,51 @@ describe("parseReplay error handling", () => {
     expect(parsed.header.version).toBe(6);
     expect(parsed.header.familyVersion).toBe(5);
     expect(parsed.matchSettings?.stageId).toBe(0x06);
+    expect(parsed.matchSettings?.teamAttack).toBe(false);
+    expect(parsed.matchResult?.placements).toEqual([2, -1, -1, -1]);
+  });
+
+  it("reads a smash64 family v1 file's 75-byte MatchSettings without teamAttack", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+
+    const w = new BinaryWriter();
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(5);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.InputFrame);
+    w.writeU16(9);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(75);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+
+    w.writeBytes(matchStartBytes);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU8(0x06); // stageId: Dream Land
+    w.writeBytes(new Uint8Array(31)); // through portCpuLevel
+    w.writeI32(0x1234); // rngSeed
+    w.writeBytes(new Uint8Array(39)); // gameplay + stage settings
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(0);
+    w.writeU8(1);
+    w.writeU8(EventCode.MatchResult);
+    w.writeI8(2);
+    w.writeI8(-1);
+    w.writeI8(-1);
+    w.writeI8(-1);
+
+    const bytes = await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+      familyVersion: 1,
+    });
+    const parsed = await parseReplay(bytes);
+
+    expect(parsed.header.familyVersion).toBe(1);
+    expect(parsed.matchSettings?.rngSeed).toBe(0x1234);
+    expect(parsed.matchSettings?.stageSettings).toBeDefined();
+    expect(parsed.matchSettings?.teamAttack).toBeUndefined();
     expect(parsed.matchResult?.placements).toEqual([2, -1, -1, -1]);
   });
 });

@@ -1,3 +1,4 @@
+import { teamColorForTeam } from "./lookups.js";
 import type {
   Frame,
   FramePortData,
@@ -121,4 +122,27 @@ export function getSeatedPorts(replay: Replay): readonly PortIndex[] {
     }
   }
   return [...seated].sort((a, b) => a - b);
+}
+
+/**
+ * The color the game showed for `port` (0 red, 1 blue, 2 yellow, 3 green,
+ * 4 grey CPU - see `TEAM_COLOR_NAMES`), or `undefined` for an empty port or
+ * a file with no `matchSettings`.
+ *
+ * From `smash64` family v2 this is the recorded `teamColor`. Older files
+ * recorded the wrong byte there, so it's worked out instead: from the team
+ * in a team battle, otherwise the port's own color for a human and grey for
+ * a CPU. In those older files a team battle's `portTeam` can itself be `0`
+ * if recording began before characters spawned, which shows as red.
+ */
+export function getPortColor(
+  replay: Replay,
+  port: PortIndex,
+): number | undefined {
+  const settings = replay.matchSettings;
+  const slot = replay.matchStart.slotType[port];
+  if (!settings || slot === "empty") return undefined;
+  if (replay.header.familyVersion >= 2) return settings.teamColor[port];
+  if (settings.teamsEnabled) return teamColorForTeam(settings.portTeam[port]);
+  return slot === "cpu" ? 4 : port;
 }

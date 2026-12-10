@@ -158,6 +158,7 @@ function getPauseAfterFrame(
   frameNumber: number,
 ): PauseSpan | undefined;
 function getPauseFrames(replay: Replay): readonly PauseFrame[];
+function getPortColor(replay: Replay, port: PortIndex): number | undefined;
 function getPortTimeline(replay: Replay, port: PortIndex): readonly PortFrame[];
 function getSeatedPorts(replay: Replay): readonly PortIndex[];
 ```
