@@ -11,6 +11,8 @@ import {
   makeMatchResult,
   makeMatchSettings,
   makeMatchStart,
+  makePauseSpan,
+  makePausedFrame,
   makeReplay,
   makeStageSettings,
 } from "./fixtures.js";
@@ -27,7 +29,8 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.matchEnd).toEqual(input.matchEnd);
     expect(parsed.matchResult).toEqual(input.matchResult);
     expect(parsed.header.version).toBe(6);
-    expect(parsed.header.familyVersion).toBe(SMASH_64_FAMILY_VERSION);
+    expect(parsed.header.familyVersion).toBe(3);
+    expect(parsed.hasPauseData).toBe(false);
     expect(parsed.header.gameFamily).toBe(input.gameFamily);
     expect(parsed.header.goodName).toBe(input.goodName);
     expect(parsed.header.clientName).toBe(input.clientName);
@@ -229,11 +232,21 @@ describe("serializeReplay -> parseReplay round trip", () => {
       rngSeed: _r,
       gameplaySettings: _g,
       stageSettings: _s,
+      teamAttack: _ta,
+      sceneSeed: _ss,
+      sceneSeedValid: _ssv,
+      sceneSeedDraws: _ssd,
+      sceneSeedPrev: _ssp,
       ...baseSettings
     } = minimalSettings;
     void _r;
     void _g;
     void _s;
+    void _ta;
+    void _ss;
+    void _ssv;
+    void _ssd;
+    void _ssp;
     const baseFrame = makeFrame(0, [0]);
     const {
       scaleX: _sx,
@@ -277,6 +290,11 @@ describe("serializeReplay -> parseReplay round trip", () => {
       makeGameplaySettings(),
     );
     expect(parsed.matchSettings?.stageSettings).toEqual(makeStageSettings());
+    expect(parsed.matchSettings?.teamAttack).toBe(false);
+    expect(parsed.matchSettings?.sceneSeed).toBe(0);
+    expect(parsed.matchSettings?.sceneSeedValid).toBe(false);
+    expect(parsed.matchSettings?.sceneSeedDraws).toBe(0);
+    expect(parsed.matchSettings?.sceneSeedPrev).toBe(0);
     expect(parsed.frames[0]?.ports[0]?.state?.scaleX).toBe(0);
     expect(parsed.frames[0]?.ports[0]?.state?.scaleY).toBe(0);
     expect(parsed.frames[0]?.ports[0]?.state?.characterSpecific).toBe(0);
@@ -369,5 +387,172 @@ describe("serializeReplay -> parseReplay round trip", () => {
     });
     const parsed = await parseReplay(await serializeReplay(input));
     expect(parsed.matchStart.playerNames[0]).toBe(name32);
+  });
+
+  it("round-trips v4 countdown frames (-N..-1), RngSeed, and multiple pause spans", async () => {
+    const countdownFrames = [
+      { ...makeFrame(-3, [0, 1]), rngSeed: 0x01020304 },
+      makeFrame(-2, [0, 1], [makeItemUpdate({ frame: -2 })]),
+      { ...makeFrame(-1, [0, 1]), hazardFlags: 0x01 },
+    ];
+    const ongoingFrames = [
+      { ...makeFrame(0, [0, 1]), rngSeed: -0x05060708 },
+      makeFrame(1, [0, 1]),
+      makeFrame(2, [0, 1]),
+    ];
+    const pauses = [
+      {
+        afterFrame: 0,
+        pausingPort: 1 as const,
+        frames: [
+          makePausedFrame(0, 0, 1, {
+            1: { buttons: 0x1000, stickX: 100, stickY: -100 },
+          }),
+          makePausedFrame(0, 1, 1, {
+            1: { buttons: 0x1000 },
+            2: { buttons: 0x8000 }, // unseated port input preserved
+          }),
+        ],
+      },
+      makePauseSpan(2, 21, 0), // 1 unpause START + 20 camera-restore frames
+    ];
+    const input = makeReplay({
+      matchSettings: makeMatchSettings({
+        teamAttack: true,
+        sceneSeed: -987654321,
+        sceneSeedValid: true,
+        sceneSeedDraws: 42,
+        sceneSeedPrev: -987654321,
+      }),
+      countdownFrames: [
+        countdownFrames[2]!,
+        countdownFrames[0]!,
+        countdownFrames[1]!,
+      ], // passed out of order
+      frames: ongoingFrames,
+      pauses: [pauses[1]!, pauses[0]!], // passed out of order
+    });
+
+    const parsed = await parseReplay(await serializeReplay(input));
+
+    expect(parsed.header.familyVersion).toBe(SMASH_64_FAMILY_VERSION);
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.frames).toEqual(ongoingFrames);
+    expect(parsed.frames).toHaveLength(3);
+    expect(parsed.countdownFrames).toEqual(countdownFrames);
+    expect(parsed.pauses).toEqual(pauses);
+    expect(parsed.matchSettings?.teamAttack).toBe(true);
+    expect(parsed.matchSettings?.sceneSeed).toBe(-987654321);
+    expect(parsed.matchSettings?.sceneSeedValid).toBe(true);
+    expect(parsed.matchSettings?.sceneSeedDraws).toBe(42);
+    expect(parsed.matchSettings?.sceneSeedPrev).toBe(-987654321);
+  });
+
+  it("round-trips a v4 pre-GO abort (finalFrame: -1, frames: [], countdownFrames populated)", async () => {
+    const countdownFrames = [makeFrame(-2, [0, 1]), makeFrame(-1, [0, 1])];
+    const input = makeReplay({
+      countdownFrames,
+      frames: [],
+      matchEnd: makeMatchEnd({ finalFrame: -1, endReason: "aborted" }),
+    });
+    const parsed = await parseReplay(await serializeReplay(input));
+
+    expect(parsed.frames).toEqual([]);
+    expect(parsed.countdownFrames).toEqual(countdownFrames);
+    expect(parsed.matchEnd).toEqual({ finalFrame: -1, endReason: "aborted" });
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.pauses).toEqual([]);
+  });
+
+  it("ignores countdownFrames and pauses when serializing a core-only replay", async () => {
+    const input = makeCoreOnlyReplay({
+      countdownFrames: [makeFrame(-1, [0, 1], [], 0, false)],
+      pauses: [makePauseSpan(0, 2, 0)],
+    });
+    const parsed = await parseReplay(await serializeReplay(input));
+
+    expect(parsed.header.gameFamily).toBe("");
+    expect(parsed.header.familyVersion).toBe(0);
+    expect(parsed.hasPauseData).toBe(false);
+    expect(parsed.countdownFrames).toEqual([]);
+    expect(parsed.pauses).toEqual([]);
+    expect(parsed.frames).toHaveLength(3);
+  });
+
+  it("preserves familyVersion 3 and hasPauseData: false when re-serializing a parsed v3 replay", async () => {
+    const v3Bytes = await serializeReplay(makeReplay());
+    const parsedV3 = await parseReplay(v3Bytes);
+    expect(parsedV3.header.familyVersion).toBe(3);
+    expect(parsedV3.hasPauseData).toBe(false);
+
+    // Re-serializing with all v4 fields forwarded from the parsed v3 replay
+    const resavedForward = await parseReplay(
+      await serializeReplay({
+        gameFamily: parsedV3.header.gameFamily,
+        goodName: parsedV3.header.goodName,
+        clientName: parsedV3.header.clientName,
+        recordedAtEpochMillis: parsedV3.header.recordedAtEpochMillis,
+        matchStart: parsedV3.matchStart,
+        matchSettings: parsedV3.matchSettings,
+        frames: parsedV3.frames,
+        ...(parsedV3.countdownFrames !== undefined
+          ? { countdownFrames: parsedV3.countdownFrames }
+          : {}),
+        ...(parsedV3.pauses !== undefined ? { pauses: parsedV3.pauses } : {}),
+        ...(parsedV3.hasPauseData !== undefined
+          ? { hasPauseData: parsedV3.hasPauseData }
+          : {}),
+        matchEnd: parsedV3.matchEnd,
+        matchResult: parsedV3.matchResult,
+      }),
+    );
+    expect(resavedForward.header.familyVersion).toBe(3);
+    expect(resavedForward.hasPauseData).toBe(false);
+    expect(resavedForward.frames).toEqual(parsedV3.frames);
+
+    // Re-serializing with only v3 fields (e.g. a legacy field-by-field rebuilder)
+    const resavedMinimal = await parseReplay(
+      await serializeReplay({
+        gameFamily: parsedV3.header.gameFamily,
+        goodName: parsedV3.header.goodName,
+        clientName: parsedV3.header.clientName,
+        recordedAtEpochMillis: parsedV3.header.recordedAtEpochMillis,
+        matchStart: parsedV3.matchStart,
+        matchSettings: parsedV3.matchSettings,
+        frames: parsedV3.frames,
+        matchEnd: parsedV3.matchEnd,
+        matchResult: parsedV3.matchResult,
+      }),
+    );
+    expect(resavedMinimal.header.familyVersion).toBe(3);
+    expect(resavedMinimal.hasPauseData).toBe(false);
+  });
+
+  it("preserves familyVersion 4 and hasPauseData: true when re-serializing a v4 replay with zero pauses and zero countdown frames", async () => {
+    const v4Bytes = await serializeReplay(makeReplay({ hasPauseData: true }));
+    const parsedV4 = await parseReplay(v4Bytes);
+    expect(parsedV4.header.familyVersion).toBe(4);
+    expect(parsedV4.hasPauseData).toBe(true);
+    expect(parsedV4.countdownFrames).toEqual([]);
+    expect(parsedV4.pauses).toEqual([]);
+
+    const resaved = await parseReplay(
+      await serializeReplay({
+        gameFamily: parsedV4.header.gameFamily,
+        goodName: parsedV4.header.goodName,
+        clientName: parsedV4.header.clientName,
+        recordedAtEpochMillis: parsedV4.header.recordedAtEpochMillis,
+        matchStart: parsedV4.matchStart,
+        matchSettings: parsedV4.matchSettings,
+        frames: parsedV4.frames,
+        ...(parsedV4.hasPauseData !== undefined
+          ? { hasPauseData: parsedV4.hasPauseData }
+          : {}),
+        matchEnd: parsedV4.matchEnd,
+        matchResult: parsedV4.matchResult,
+      }),
+    );
+    expect(resaved.header.familyVersion).toBe(4);
+    expect(resaved.hasPauseData).toBe(true);
   });
 });

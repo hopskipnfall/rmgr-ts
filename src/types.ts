@@ -104,6 +104,30 @@ export interface MatchSettings {
    * family v1 and legacy v5 files.
    */
   readonly teamAttack?: boolean;
+  /**
+   * `sSYUtilsRandomSeed` read at the switch to the VS battle screen (`0x16`),
+   * before stage setup ran (`docs/RMGR_SPEC.md` §5.1). Written whenever a
+   * screen switch was observed (`0` when no switch was seen; check
+   * `sceneSeedValid` to know whether the self-check verified it). Present from
+   * `smash64` family v3; absent in family v2 and earlier.
+   */
+  readonly sceneSeed?: number;
+  /**
+   * `true` if `sceneSeed` was captured at the screen switch and passed the
+   * recorder's self-check; `false` if no switch was seen or the capture was
+   * not verified. Present from `smash64` family v3.
+   */
+  readonly sceneSeedValid?: boolean;
+  /**
+   * Number of LCG draws from `sceneSeed` to `rngSeed`. Present from `smash64`
+   * family v3.
+   */
+  readonly sceneSeedDraws?: number;
+  /**
+   * RNG seed on the last frame callback before the screen switch. Present from
+   * `smash64` family v3.
+   */
+  readonly sceneSeedPrev?: number;
 }
 
 /**
@@ -164,16 +188,23 @@ export interface RemixStageSettings {
 }
 
 /**
- * Core event. Input-side data for one port, one frame - captured before
- * that frame's inputs are processed. Uses the game's already-processed
- * button/stick values, which are available uniformly for both human and CPU
- * ports.
+ * Core event. Input-side data for one port, one frame.
+ *
+ * In `smash64` `familyVersion` 4, frames `<= 0` (pre-match countdown `-N..-1`
+ * and "GO" frame `0`) record raw controller device state (`gSYControllerDevices`)
+ * while ongoing frames `>= 1` record processed fighter inputs (`FTStruct->input.pl`).
+ * In `familyVersion` <= 3 and core-only files, frames start at `0` and record
+ * processed inputs (`docs/RMGR_SPEC.md` §4.2).
  */
 export interface InputFrame {
-  /** 0 at the first frame this match's recording enters the "ongoing" state. */
+  /**
+   * Signed frame counter. `0` is the first frame the match enters the
+   * "ongoing" state ("GO"). From `smash64` `familyVersion` 4, pre-match
+   * countdown frames are numbered `-N..-1` counting back from `0`.
+   */
   readonly frame: number;
   readonly port: PortIndex;
-  /** Processed button bitmask — see `ButtonBit` in `constants.ts`. */
+  /** Button bitmask — see `ButtonBit` in `constants.ts` and `docs/RMGR_SPEC.md` §4.2/§8.4. */
   readonly buttons: number;
   readonly stickX: number;
   readonly stickY: number;
@@ -306,26 +337,91 @@ export interface ItemUpdate {
 }
 
 /**
- * One recorded frame. `ports` only has entries for ports that were seated
- * and live that frame — never assume all four are present. `items` is
- * every `ItemUpdate` recorded for this frame (empty for a core-only file,
- * or a frame with none live), in the order they appeared in the file.
- * `hazardFlags` is the raw `StageHazardUpdate` bitmask for this frame (see
- * `HazardFlag`/`hasHazardFlag` in `constants.ts`) — `0`/absent means no
- * tracked hazard is active. Both are declared optional only so code that
- * hand-constructs a `Frame` isn't forced to specify them; treat a missing
- * value the same as empty/`0`.
+ * One recorded frame (either an ongoing match frame with `frame >= 0` in
+ * `Replay.frames`, or a pre-match countdown frame with `frame < 0` in
+ * `Replay.countdownFrames`).
+ *
+ * `ports` only has entries for ports that were seated and live that frame —
+ * never assume all four are present. `items` is every `ItemUpdate` recorded
+ * for this frame (empty for a core-only file, or a frame with none live), in
+ * the order they appeared in the file. `hazardFlags` is the raw
+ * `StageHazardUpdate` bitmask for this frame (see `HazardFlag`/`hasHazardFlag`
+ * in `constants.ts`) — `0`/absent means no tracked hazard is active.
+ * `rngSeed` is the `RngSeed` event value (`0x0C`, `smash64` `familyVersion`
+ * >= 3) when recorded on this frame, omitted on frames where no `RngSeed`
+ * event was emitted. Optional fields are declared optional so code that
+ * hand-constructs a `Frame` isn't forced to specify them.
  */
 export interface Frame {
   readonly frame: number;
   readonly ports: Readonly<Partial<Record<PortIndex, FramePortData>>>;
   readonly items?: readonly ItemUpdate[];
   readonly hazardFlags?: number;
+  readonly rngSeed?: number;
+}
+
+/**
+ * `smash64` game-family extension event (added in `familyVersion` 4, code
+ * `0x0D`). Raw controller input for one port on one paused emulated frame
+ * (`game_status` 2 or 3) — see `docs/RMGR_SPEC.md` §5.7.
+ */
+export interface PauseFrame {
+  /** The last ongoing `frame` (`>= 0`) before this pause began. */
+  readonly frame: number;
+  /** 0-based emulated frame counter within this pause (`0, 1, 2, ...`). */
+  readonly pauseIndex: number;
+  /** Controller port `0`-`3` (recorded for all 4 ports, seated or unseated, human or CPU). */
+  readonly port: PortIndex;
+  /** Raw device button bitmask (`gSYControllerDevices[port].button_hold`) — see `ButtonBit`. */
+  readonly buttons: number;
+  /** Raw device stick X (`gSYControllerDevices[port].stick_range.x`), signed. */
+  readonly stickX: number;
+  /** Raw device stick Y (`gSYControllerDevices[port].stick_range.y`), signed. */
+  readonly stickY: number;
+  /** Port (`0`-`3`) that initiated and controls this pause (`sIFCommonBattlePausePlayer`). */
+  readonly pausingPort: PortIndex;
+}
+
+/**
+ * One paused emulated frame within a `PauseSpan`, grouping all recorded ports'
+ * `PauseFrame` events for a single `(frame, pauseIndex)` pair (mirroring how
+ * `Frame` groups `InputFrame`/`StateFrame` events by `frame`).
+ */
+export interface PausedFrame {
+  /** The last ongoing `frame` (`>= 0`) before this pause began. */
+  readonly frame: number;
+  /** 0-based emulated frame counter within this pause (`0, 1, 2, ...`). */
+  readonly pauseIndex: number;
+  /** Port (`0`-`3`) that initiated and controls this pause (`sIFCommonBattlePausePlayer`). */
+  readonly pausingPort: PortIndex;
+  /** Raw controller inputs per port (`0`-`3`) on this paused frame. */
+  readonly ports: Readonly<Partial<Record<PortIndex, PauseFrame>>>;
+}
+
+/**
+ * One contiguous pause span (`game_status` 2 and 3 frames) occurring
+ * immediately after ongoing frame `afterFrame` (`docs/RMGR_SPEC.md` §5.7).
+ */
+export interface PauseSpan {
+  /** The last ongoing `frame` (`>= 0`) before this pause began. */
+  readonly afterFrame: number;
+  /** Port (`0`-`3`) that initiated and controls this pause. */
+  readonly pausingPort: PortIndex;
+  /**
+   * Paused emulated frames in this span, sorted ascending by `pauseIndex`
+   * (`0, 1, 2, ...`). `frames.length` is the paused duration in emulated
+   * frames (including unpause camera-restore frames).
+   */
+  readonly frames: readonly PausedFrame[];
 }
 
 /** Core event. Written exactly once, as the last event in the stream. */
 export interface MatchEnd {
-  /** The last `frame` value seen in any `InputFrame` event this match. */
+  /**
+   * The last ongoing `frame` value (`>= 0`) seen in any `InputFrame` event
+   * this match, or `-1` in `smash64` `familyVersion` 4+ if the match ended or
+   * aborted before reaching frame `0` ("GO").
+   */
   readonly finalFrame: number;
   readonly endReason: GameEndReason;
 }
@@ -346,7 +442,7 @@ export interface ReplayHeader {
    */
   readonly version: number;
   /**
-   * Version of the `gameFamily` extension spec this file follows (`1` for the
+   * Version of the `gameFamily` extension spec this file follows (`4` for the
    * `smash64` events in `docs/RMGR_SPEC.md` §5; `0` when `gameFamily` is `""`).
    * Always `0` when reading a legacy v5 file, whose header predates this field.
    */
@@ -385,8 +481,40 @@ export interface Replay {
   readonly matchStart: MatchStart;
   /** `null` when `header.gameFamily` is `""` or not `"smash64"` (core-only / unrecognized game family). */
   readonly matchSettings: MatchSettings | null;
-  /** Sorted ascending by `frame`. */
+  /**
+   * Ongoing match frames (`frame >= 0`), sorted ascending by `frame`.
+   * Excludes negative pre-match countdown frames (`countdownFrames`) and
+   * paused frames (`pauses`) so `frames.length` and frame-indexed analysis
+   * stay identical across `familyVersion` <= 3 and 4.
+   */
   readonly frames: readonly Frame[];
+  /**
+   * Pre-match countdown frames (`frame < 0`, numbered `-N..-1` counting back
+   * from "GO" frame `0`), sorted ascending by `frame` (`smash64`
+   * `familyVersion` >= 4). Empty for `familyVersion` <= 3, core-only files,
+   * or matches where recording began after "GO". Declared optional only so
+   * code that hand-constructs a `Replay` isn't forced to specify it;
+   * `parseReplay` always populates it.
+   */
+  readonly countdownFrames?: readonly Frame[];
+  /**
+   * Contiguous pause spans recorded during the match (`smash64`
+   * `familyVersion` >= 4), sorted ascending by `afterFrame`. Empty when no
+   * pauses occurred or when the file predates `PauseFrame` (`0x0D`) — check
+   * `hasPauseData` to distinguish "zero pauses recorded" from "pauses
+   * unknown". Declared optional only so code that hand-constructs a `Replay`
+   * isn't forced to specify it; `parseReplay` always populates it.
+   */
+  readonly pauses?: readonly PauseSpan[];
+  /**
+   * `true` when the file is a `smash64` recording whose `EventPayloads`
+   * declared `PauseFrame` (`0x0D`, added in `familyVersion` 4), meaning
+   * `pauses` is authoritative (`[]` means zero pauses occurred). `false` for
+   * `familyVersion` <= 3, legacy v5, or core-only files, where whether pauses
+   * occurred is unknown. Declared optional only so code that hand-constructs a
+   * `Replay` isn't forced to specify it; `parseReplay` always populates it.
+   */
+  readonly hasPauseData?: boolean;
   readonly matchEnd: MatchEnd;
   /** `null` when `header.gameFamily` is `""` or not `"smash64"` (core-only / unrecognized game family). */
   readonly matchResult: MatchResult | null;
@@ -396,8 +524,11 @@ export interface Replay {
  * The subset of `Replay` needed to serialize a v6 file. `serializeReplay`
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
- * `matchSettings`/`matchResult`) to write a `smash64`-family v2 file; omit
- * all three (or pass `gameFamily: ""`) for a core-only file.
+ * `matchSettings`/`matchResult`) to write a `smash64`-family file (`familyVersion`
+ * 4 when v4 data such as `hasPauseData: true`, `countdownFrames`, `pauses`, or
+ * a pre-GO abort `finalFrame < 0` is present; otherwise `familyVersion` 3 so
+ * re-saving a v3 replay preserves v3 semantics); omit all three (or pass
+ * `gameFamily: ""`) for a core-only file.
  */
 export interface SerializableReplay {
   /** See `ReplayHeader.gameFamily`. Must be `""` (or omitted) for a core-only file, or `SMASH_64_FAMILY` (`"smash64"`). */
@@ -410,7 +541,30 @@ export interface SerializableReplay {
   readonly recordedAtEpochMillis: number;
   readonly matchStart: MatchStart;
   readonly matchSettings?: MatchSettings | null;
+  /** Ongoing frames (`frame >= 0`). Does not need to be pre-sorted. */
   readonly frames: readonly Frame[];
+  /**
+   * Optional pre-match countdown frames (`frame < 0`), written before ongoing
+   * frames in ascending frame order (`smash64` `familyVersion` 4). Every entry
+   * must have `frame < 0`. Ignored for core-only files.
+   */
+  readonly countdownFrames?: readonly Frame[];
+  /**
+   * Optional pause spans (`smash64` `familyVersion` 4), written immediately
+   * after their corresponding `afterFrame`'s events in ascending `pauseIndex`
+   * and port (`0`-`3`) order. Ignored for core-only files.
+   */
+  readonly pauses?: readonly PauseSpan[];
+  /**
+   * Forward `replay.hasPauseData` when re-serializing a parsed replay. When
+   * `true` (or when `countdownFrames`, `pauses`, or `matchEnd.finalFrame < 0`
+   * is present), `serializeReplay` writes `familyVersion` 4 and declares
+   * `PauseFrame` (`0x0D`) in `EventPayloads`. When `false` or omitted with no
+   * v4 data, `serializeReplay` writes `familyVersion` 3 without declaring
+   * `0x0D`, avoiding falsely claiming "authoritatively zero pauses" or
+   * relabeling v3 processed frame-0 inputs as raw v4 inputs.
+   */
+  readonly hasPauseData?: boolean;
   readonly matchEnd: MatchEnd;
   readonly matchResult?: MatchResult | null;
 }

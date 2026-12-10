@@ -22,12 +22,28 @@ import type {
   MatchResult,
   MatchSettings,
   MatchStart,
+  PauseFrame,
+  PauseSpan,
   PortIndex,
   SerializableReplay,
   StateFrame,
 } from "./types.js";
 
 const PORT_ORDER: readonly PortIndex[] = [0, 1, 2, 3];
+const MAX_I32 = 0x7fff_ffff;
+const MAX_U32 = 0xffff_ffff;
+
+function isValidPort(value: number): value is PortIndex {
+  return Number.isInteger(value) && value >= 0 && value <= 3;
+}
+
+function isValidNonNegativeI32(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_I32;
+}
+
+function isValidU32(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_U32;
+}
 
 /** Core event codes/sizes - always declared. */
 const CORE_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<readonly [EventCode, number]> =
@@ -37,8 +53,8 @@ const CORE_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<readonly [EventCode, number]> =
     [EventCode.MatchEnd, EVENT_PAYLOAD_SIZES[EventCode.MatchEnd]],
   ];
 
-/** `smash64` family v2 event codes/sizes - declared only when `gameFamily === SMASH_64_FAMILY`. */
-const SMASH_64_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
+/** `smash64` family v3 event codes/sizes (no `PauseFrame` `0x0D`). */
+const SMASH_64_V3_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
   readonly [EventCode, number]
 > = [
   [EventCode.StateFrame, EVENT_PAYLOAD_SIZES[EventCode.StateFrame]],
@@ -49,12 +65,30 @@ const SMASH_64_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
   ],
   [EventCode.MatchSettings, EVENT_PAYLOAD_SIZES[EventCode.MatchSettings]],
   [EventCode.MatchResult, EVENT_PAYLOAD_SIZES[EventCode.MatchResult]],
+  [EventCode.RngSeed, EVENT_PAYLOAD_SIZES[EventCode.RngSeed]],
+];
+
+/** `smash64` family v4 event codes/sizes (adds `PauseFrame` `0x0D`). */
+const SMASH_64_V4_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<
+  readonly [EventCode, number]
+> = [
+  ...SMASH_64_V3_EVENT_PAYLOADS_ENTRIES,
+  [EventCode.PauseFrame, EVENT_PAYLOAD_SIZES[EventCode.PauseFrame]],
 ];
 
 /** Declares each event's payload size (`docs/RMGR_SPEC.md` §5.0). */
-function writeEventPayloads(w: BinaryWriter, isSmash64: boolean): void {
+function writeEventPayloads(
+  w: BinaryWriter,
+  isSmash64: boolean,
+  isV4: boolean,
+): void {
   const entries = isSmash64
-    ? [...CORE_EVENT_PAYLOADS_ENTRIES, ...SMASH_64_EVENT_PAYLOADS_ENTRIES]
+    ? [
+        ...CORE_EVENT_PAYLOADS_ENTRIES,
+        ...(isV4
+          ? SMASH_64_V4_EVENT_PAYLOADS_ENTRIES
+          : SMASH_64_V3_EVENT_PAYLOADS_ENTRIES),
+      ]
     : CORE_EVENT_PAYLOADS_ENTRIES;
   w.writeU8(EventCode.EventPayloads);
   w.writeU8(entries.length);
@@ -75,9 +109,9 @@ function writeMatchStart(w: BinaryWriter, matchStart: MatchStart): void {
 }
 
 /**
- * Writes the full 76-byte `MatchSettings` payload for `smash64` family v2
+ * Writes the full 87-byte `MatchSettings` payload for `smash64` family v3/v4
  * (`docs/RMGR_SPEC.md` §3.2, §5.1). Any omitted optional fields (for example
- * when re-saving a legacy v5 schema-1/2 replay, or a vanilla ROM with no
+ * when re-saving a legacy v5 or family v1-v2 replay, or a vanilla ROM with no
  * Smash Remix toggles) are zero-filled per spec §3.2. Values are written as
  * given: re-saving a parsed pre-v2 file keeps its (wrong) `teamColor` and
  * writes a missing `teamAttack` as off.
@@ -142,6 +176,10 @@ function writeMatchSettings(w: BinaryWriter, settings: MatchSettings): void {
   w.writeU8(sp?.cameraMode ?? 0);
   w.writeU8(sp?.yoshiIslandCloudAnims ?? 0);
   w.writeU8(settings.teamAttack ? 1 : 0);
+  w.writeI32(settings.sceneSeed ?? 0);
+  w.writeU8(settings.sceneSeedValid ? 1 : 0);
+  w.writeU16(settings.sceneSeedDraws ?? 0);
+  w.writeI32(settings.sceneSeedPrev ?? 0);
 }
 
 function writeInputFrame(
@@ -212,6 +250,111 @@ function writeStageHazardUpdate(
   w.writeU8(hazardFlags);
 }
 
+function writeRngSeed(w: BinaryWriter, frame: number, seed: number): void {
+  w.writeU8(EventCode.RngSeed);
+  w.writeI32(frame);
+  w.writeI32(seed);
+}
+
+function writePauseFrame(w: BinaryWriter, pf: PauseFrame): void {
+  w.writeU8(EventCode.PauseFrame);
+  w.writeI32(pf.frame);
+  w.writeU32(pf.pauseIndex);
+  w.writeU8(pf.port);
+  w.writeU16(pf.buttons);
+  w.writeI8(pf.stickX);
+  w.writeI8(pf.stickY);
+  w.writeU8(pf.pausingPort);
+}
+
+function writePauseSpan(w: BinaryWriter, span: PauseSpan): void {
+  if (!isValidNonNegativeI32(span.afterFrame)) {
+    throw new Error(
+      `invalid PauseSpan.afterFrame (${span.afterFrame}): must be an integer in 0..${MAX_I32}`,
+    );
+  }
+  if (!isValidPort(span.pausingPort)) {
+    throw new Error(
+      `invalid PauseSpan.pausingPort (${span.pausingPort}): must be an integer 0-3`,
+    );
+  }
+
+  const sortedFrames = [...span.frames].sort(
+    (a, b) => a.pauseIndex - b.pauseIndex,
+  );
+  const seenPauseIndices = new Set<number>();
+  for (const pf of sortedFrames) {
+    if (!isValidU32(pf.pauseIndex)) {
+      throw new Error(
+        `invalid PausedFrame.pauseIndex (${pf.pauseIndex}) at frame ${span.afterFrame}: ` +
+          `must be an integer in 0..${MAX_U32}`,
+      );
+    }
+    if (pf.frame !== span.afterFrame) {
+      throw new Error(
+        `PauseSpan mismatch: PausedFrame.frame (${pf.frame}) does not match PauseSpan.afterFrame (${span.afterFrame})`,
+      );
+    }
+    if (pf.pausingPort !== span.pausingPort) {
+      throw new Error(
+        `PauseSpan mismatch at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex}: ` +
+          `PausedFrame.pausingPort (${pf.pausingPort}) does not match PauseSpan.pausingPort (${span.pausingPort})`,
+      );
+    }
+    if (seenPauseIndices.has(pf.pauseIndex)) {
+      throw new Error(
+        `duplicate PausedFrame pauseIndex ${pf.pauseIndex} in PauseSpan at afterFrame ${span.afterFrame}`,
+      );
+    }
+    seenPauseIndices.add(pf.pauseIndex);
+
+    for (const key of Object.keys(pf.ports)) {
+      const parsedPort = Number(key);
+      if (!isValidPort(parsedPort) || String(parsedPort) !== key) {
+        throw new Error(
+          `invalid PausedFrame port key "${key}" at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex}: ` +
+            "must be an integer 0-3",
+        );
+      }
+    }
+
+    for (const port of PORT_ORDER) {
+      const portEvent = pf.ports[port];
+      if (!portEvent) {
+        continue;
+      }
+      if (portEvent.frame !== span.afterFrame) {
+        throw new Error(
+          `PauseFrame mismatch at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex} port ${port}: ` +
+            `PauseFrame.frame (${portEvent.frame}) does not match PauseSpan.afterFrame (${span.afterFrame})`,
+        );
+      }
+      if (portEvent.pauseIndex !== pf.pauseIndex) {
+        throw new Error(
+          `PauseFrame mismatch at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex} port ${port}: ` +
+            `PauseFrame.pauseIndex (${portEvent.pauseIndex}) does not match PausedFrame.pauseIndex (${pf.pauseIndex})`,
+        );
+      }
+      if (!isValidPort(portEvent.port) || portEvent.port !== port) {
+        throw new Error(
+          `PauseFrame mismatch at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex} port ${port}: ` +
+            `PauseFrame.port (${portEvent.port}) does not match port key (${port})`,
+        );
+      }
+      if (
+        !isValidPort(portEvent.pausingPort) ||
+        portEvent.pausingPort !== span.pausingPort
+      ) {
+        throw new Error(
+          `PauseFrame mismatch at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex} port ${port}: ` +
+            `PauseFrame.pausingPort (${portEvent.pausingPort}) does not match PauseSpan.pausingPort (${span.pausingPort})`,
+        );
+      }
+      writePauseFrame(w, portEvent);
+    }
+  }
+}
+
 function writeMatchEnd(w: BinaryWriter, matchEnd: MatchEnd): void {
   w.writeU8(EventCode.MatchEnd);
   w.writeI32(matchEnd.finalFrame);
@@ -232,11 +375,15 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * Streams API - see `compression.ts`.
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
- * `matchResult` to write a full `smash64` family v2 file (`familyVersion` is
- * always written as `SMASH_64_FAMILY_VERSION`); omit all three (or pass
- * `gameFamily: ""`) to write a core-only (game-agnostic) file - in that case
- * `matchSettings`/`matchResult` must be omitted or `null`, `familyVersion` is
- * written as `0`, and every frame's `state`/`items`/`hazardFlags` are ignored
+ * `matchResult` to write a `smash64` family file: `familyVersion` is written
+ * as `SMASH_64_FAMILY_VERSION` (`4`, with `PauseFrame` `0x0D` declared) when
+ * the replay carries v4 data (`hasPauseData: true`, non-empty
+ * `countdownFrames` or `pauses`, or `matchEnd.finalFrame < 0`), and as `3`
+ * (without declaring `0x0D`) otherwise so re-serializing a v3 file preserves
+ * v3 semantics. Omit all three (or pass `gameFamily: ""`) to write a core-only
+ * (game-agnostic) file - in that case `matchSettings`/`matchResult` must be
+ * omitted or `null`, `familyVersion` is written as `0`, and every frame's
+ * `state`/`items`/`hazardFlags` (plus `countdownFrames`/`pauses`) are ignored
  * (only `input` is ever written).
  *
  * Omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
@@ -274,16 +421,78 @@ export async function serializeReplay(
     );
   }
 
+  for (const frame of replay.frames) {
+    if (frame.frame < 0) {
+      throw new Error(
+        `frames must only contain non-negative frame numbers (frame >= 0), got frame ${frame.frame}; pass negative countdown frames in countdownFrames`,
+      );
+    }
+  }
+  if (replay.countdownFrames) {
+    for (const frame of replay.countdownFrames) {
+      if (frame.frame >= 0) {
+        throw new Error(
+          `countdownFrames must only contain negative frame numbers (frame < 0), got frame ${frame.frame}`,
+        );
+      }
+    }
+  }
+  const hasCountdown =
+    replay.countdownFrames !== undefined && replay.countdownFrames.length > 0;
+  const hasPauses = replay.pauses !== undefined && replay.pauses.length > 0;
+  const isPreGoAbort = replay.matchEnd.finalFrame < 0;
+  if (
+    isSmash64 &&
+    replay.hasPauseData === false &&
+    (hasCountdown || hasPauses || isPreGoAbort)
+  ) {
+    throw new Error(
+      "cannot set hasPauseData to false when v4-only data (countdownFrames, pauses, or finalFrame < 0) is present",
+    );
+  }
+
+  const hasV4Data =
+    isSmash64 &&
+    (replay.hasPauseData === true || hasCountdown || hasPauses || isPreGoAbort);
+
+  if (isSmash64 && replay.pauses) {
+    const seenAfterFrames = new Set<number>();
+    for (const span of replay.pauses) {
+      if (seenAfterFrames.has(span.afterFrame)) {
+        throw new Error(
+          `duplicate PauseSpan for afterFrame ${span.afterFrame}`,
+        );
+      }
+      seenAfterFrames.add(span.afterFrame);
+    }
+  }
+
   const eventStream = new BinaryWriter();
 
-  writeEventPayloads(eventStream, isSmash64);
+  writeEventPayloads(eventStream, isSmash64, hasV4Data);
   writeMatchStart(eventStream, replay.matchStart);
   if (isSmash64 && replay.matchSettings) {
     writeMatchSettings(eventStream, replay.matchSettings);
   }
 
-  const sortedFrames = [...replay.frames].sort((a, b) => a.frame - b.frame);
+  const sortedFrames = [
+    ...(isSmash64 ? (replay.countdownFrames ?? []) : []),
+    ...replay.frames,
+  ].sort((a, b) => a.frame - b.frame);
+  const sortedPauses = isSmash64
+    ? [...(replay.pauses ?? [])].sort((a, b) => a.afterFrame - b.afterFrame)
+    : [];
+  let pauseCursor = 0;
+
   for (const frame of sortedFrames) {
+    while (
+      pauseCursor < sortedPauses.length &&
+      sortedPauses[pauseCursor]!.afterFrame < frame.frame
+    ) {
+      writePauseSpan(eventStream, sortedPauses[pauseCursor]!);
+      pauseCursor += 1;
+    }
+
     for (const port of PORT_ORDER) {
       const portData = frame.ports[port];
       if (!portData) {
@@ -295,13 +504,28 @@ export async function serializeReplay(
       }
     }
     if (isSmash64) {
+      if (frame.rngSeed !== undefined) {
+        writeRngSeed(eventStream, frame.frame, frame.rngSeed);
+      }
       for (const item of frame.items ?? []) {
         writeItemUpdate(eventStream, item);
       }
       if (frame.hazardFlags) {
         writeStageHazardUpdate(eventStream, frame.frame, frame.hazardFlags);
       }
+      while (
+        pauseCursor < sortedPauses.length &&
+        sortedPauses[pauseCursor]!.afterFrame === frame.frame
+      ) {
+        writePauseSpan(eventStream, sortedPauses[pauseCursor]!);
+        pauseCursor += 1;
+      }
     }
+  }
+
+  while (pauseCursor < sortedPauses.length) {
+    writePauseSpan(eventStream, sortedPauses[pauseCursor]!);
+    pauseCursor += 1;
   }
 
   writeMatchEnd(eventStream, replay.matchEnd);
@@ -315,7 +539,7 @@ export async function serializeReplay(
   const header = new BinaryWriter();
   header.writeBytes(new TextEncoder().encode(MAGIC));
   header.writeU8(FORMAT_VERSION);
-  header.writeU16(isSmash64 ? SMASH_64_FAMILY_VERSION : 0);
+  header.writeU16(isSmash64 ? (hasV4Data ? SMASH_64_FAMILY_VERSION : 3) : 0);
   header.writeU8(0); // reserved
   header.writeFixedString(gameFamily, GAME_FAMILY_WIDTH);
   header.writeFixedString(replay.goodName, GOOD_NAME_WIDTH);

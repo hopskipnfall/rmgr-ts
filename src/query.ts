@@ -1,17 +1,81 @@
 import { teamColorForTeam } from "./lookups.js";
-import type { FramePortData, PortIndex, Replay } from "./types.js";
+import type {
+  Frame,
+  FramePortData,
+  PauseFrame,
+  PauseSpan,
+  PortIndex,
+  Replay,
+} from "./types.js";
+
+const PORT_ORDER: readonly PortIndex[] = [0, 1, 2, 3];
 
 /**
- * Looks up a single frame by number. O(n) in `replay.frames.length` — fine
- * for typical match lengths (single-digit-minutes matches are low
- * thousands of frames), but avoid calling this in a tight per-frame loop
- * over the whole replay; iterate `replay.frames` directly instead.
+ * Looks up a single frame by number. Searches `replay.countdownFrames` when
+ * `frameNumber < 0` and `replay.frames` when `frameNumber >= 0`. O(n) in
+ * frame count — fine for ad-hoc lookups, but avoid calling this in a tight
+ * per-frame loop over the whole replay; iterate `replay.frames` directly
+ * instead.
  */
 export function getFrame(
   replay: Replay,
   frameNumber: number,
-): Replay["frames"][number] | undefined {
+): Frame | undefined {
+  if (frameNumber < 0) {
+    return replay.countdownFrames?.find((f) => f.frame === frameNumber);
+  }
   return replay.frames.find((f) => f.frame === frameNumber);
+}
+
+/**
+ * Returns all recorded frames in chronological order: pre-match countdown
+ * frames (`-N..-1`, if present) followed by ongoing frames (`0..F`).
+ *
+ * Prefer iterating `replay.frames` directly when doing match-time analysis so
+ * countdown frames are excluded; use `getAllFrames` for playback or full-match
+ * inspection that includes the countdown.
+ */
+export function getAllFrames(replay: Replay): readonly Frame[] {
+  const countdown = replay.countdownFrames;
+  if (!countdown || countdown.length === 0) {
+    return replay.frames;
+  }
+  return [...countdown, ...replay.frames];
+}
+
+/**
+ * Looks up the pause span (if any) occurring immediately after ongoing frame
+ * `frameNumber`. Returns `undefined` if no pause occurred after that frame or
+ * if the file predates `PauseFrame` (`familyVersion` <= 3).
+ */
+export function getPauseAfterFrame(
+  replay: Replay,
+  frameNumber: number,
+): PauseSpan | undefined {
+  return replay.pauses?.find((p) => p.afterFrame === frameNumber);
+}
+
+/**
+ * Flattens all `PauseFrame` events across `replay.pauses` in canonical wire
+ * order (`afterFrame` ascending, `pauseIndex` ascending, `port` `0`-`3`).
+ */
+export function getPauseFrames(replay: Replay): readonly PauseFrame[] {
+  const pauses = replay.pauses;
+  if (!pauses || pauses.length === 0) {
+    return [];
+  }
+  const result: PauseFrame[] = [];
+  for (const span of pauses) {
+    for (const pf of span.frames) {
+      for (const port of PORT_ORDER) {
+        const event = pf.ports[port];
+        if (event) {
+          result.push(event);
+        }
+      }
+    }
+  }
+  return result;
 }
 
 /** One port's data for a single frame, plus the frame number it belongs to. */
@@ -20,10 +84,11 @@ export interface PortFrame extends FramePortData {
 }
 
 /**
- * The chronological sequence of frames in which `port` was seated and
- * live, skipping any frame where it wasn't (e.g. that port hadn't spawned
- * in yet). Returned frames are already in ascending frame-number order,
- * since `replay.frames` is.
+ * The chronological sequence of ongoing frames (`frame >= 0`) in which `port`
+ * was seated and live, skipping any frame where it wasn't (e.g. that port
+ * hadn't spawned in yet). Excludes pre-match countdown frames (`frame < 0`) so
+ * frame-indexed analysis stays unchanged for `familyVersion` 4 files. Returned
+ * frames are already in ascending frame-number order, since `replay.frames` is.
  */
 export function getPortTimeline(
   replay: Replay,
@@ -39,9 +104,18 @@ export function getPortTimeline(
   return timeline;
 }
 
-/** The set of ports that have at least one recorded frame in this replay. */
+/**
+ * The set of ports that have at least one recorded frame in this replay
+ * (including pre-match countdown frames, so pre-GO aborts still report their
+ * seated ports).
+ */
 export function getSeatedPorts(replay: Replay): readonly PortIndex[] {
   const seated = new Set<PortIndex>();
+  for (const frame of replay.countdownFrames ?? []) {
+    for (const key of Object.keys(frame.ports)) {
+      seated.add(Number(key) as PortIndex);
+    }
+  }
   for (const frame of replay.frames) {
     for (const key of Object.keys(frame.ports)) {
       seated.add(Number(key) as PortIndex);

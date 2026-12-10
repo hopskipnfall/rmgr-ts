@@ -40,8 +40,11 @@ export const PLAYER_NAME_WIDTH = 32;
 /** `ReplayHeader.gameFamily` value for Smash Remix / vanilla SSB64 recordings. */
 export const SMASH_64_FAMILY = "smash64";
 
-/** Current `ReplayHeader.familyVersion` for `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5). */
-export const SMASH_64_FAMILY_VERSION = 2;
+/**
+ * Highest `ReplayHeader.familyVersion` this package reads and writes for
+ * `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5).
+ */
+export const SMASH_64_FAMILY_VERSION = 4;
 
 export const EventCode = {
   EventPayloads: 0x01,
@@ -61,13 +64,17 @@ export const EventCode = {
   MatchSettings: 0x08,
   /** `smash64` family extension only. */
   MatchResult: 0x09,
+  /** `smash64` family extension only (added in `familyVersion` 3). */
+  RngSeed: 0x0c,
+  /** `smash64` family extension only (added in `familyVersion` 4). */
+  PauseFrame: 0x0d,
 } as const;
 
 export type EventCode = (typeof EventCode)[keyof typeof EventCode];
 
 /**
  * The payload size (bytes, excluding the 1-byte command code) this package
- * writes for each event type in format v6 (`smash64` family version 2), and
+ * writes for each event type in format v6 (`smash64` family version 4), and
  * what it expects a v6 file's `EventPayloads` event to declare. Declared here
  * once so the reader, writer, and their tests can't drift out of sync with
  * each other.
@@ -80,8 +87,10 @@ export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
   [EventCode.MatchEnd]: 5,
   [EventCode.ItemUpdate]: 33,
   [EventCode.StageHazardUpdate]: 5,
-  [EventCode.MatchSettings]: 76,
+  [EventCode.MatchSettings]: 87,
   [EventCode.MatchResult]: 4,
+  [EventCode.RngSeed]: 8,
+  [EventCode.PauseFrame]: 14,
 };
 
 /**
@@ -110,11 +119,21 @@ export const MATCH_SETTINGS_SIZE_WITHOUT_REMIX_SETTINGS = 32;
 
 /**
  * `MatchSettings`'s payload size in `smash64` family v1, ending after
- * `yoshiIslandCloudAnims`. Family v1 files have no `teamAttack`; family v2
- * files always write the full 76-byte layout.
+ * `yoshiIslandCloudAnims`. Family v1 files have no `teamAttack` or `sceneSeed*`.
  */
 export const MATCH_SETTINGS_SIZE_FAMILY_V1 = 75;
 
+/**
+ * `MatchSettings`'s payload size in `smash64` family v2, ending after
+ * `teamAttack`. Family v2 files have no `sceneSeed*`.
+ */
+export const MATCH_SETTINGS_SIZE_FAMILY_V2 = 76;
+
+/**
+ * `MatchSettings`'s payload size in `smash64` family v3 and v4, ending after
+ * `sceneSeedPrev`.
+ */
+export const MATCH_SETTINGS_SIZE_FAMILY_V3 = 87;
 /** Controller button bits for `InputFrame.buttons`. */
 export const ButtonBit = {
   A: 0x8000,

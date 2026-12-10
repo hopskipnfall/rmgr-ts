@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BinaryWriter } from "../src/binary.js";
 import { deflate, inflate } from "../src/compression.js";
@@ -83,14 +84,19 @@ async function buildV5RawFile(
   return result;
 }
 
-/** Slices out the (uncompressed) event stream from a real serialized v6 file. */
-async function realEventBytes(): Promise<Uint8Array> {
+/** Slices out the (uncompressed) MatchStart event bytes (1 + 132 bytes) from a real serialized v6 file. */
+async function realMatchStartBytes(): Promise<Uint8Array> {
   const full = await serializeReplay(makeReplay({ frames: [] }));
   const compressedLength = new DataView(full.buffer, full.byteOffset).getUint32(
     0x84,
     true,
   );
-  return inflate(full.subarray(HEADER_SIZE, HEADER_SIZE + compressedLength));
+  const eventBytes = await inflate(
+    full.subarray(HEADER_SIZE, HEADER_SIZE + compressedLength),
+  );
+  const entryCount = eventBytes[1]!;
+  const matchStartStart = 2 + entryCount * 3;
+  return eventBytes.subarray(matchStartStart, matchStartStart + 1 + 132);
 }
 
 describe("parseReplay error handling", () => {
@@ -164,8 +170,7 @@ describe("parseReplay error handling", () => {
   });
 
   it("skips a future/unrecognized event code using its declared size, and keeps parsing", async () => {
-    const eventBytes = await realEventBytes();
-    const matchStartStart = 26;
+    const matchStartBytes = await realMatchStartBytes();
 
     const w = new BinaryWriter();
     w.writeU8(EventCode.EventPayloads);
@@ -180,9 +185,7 @@ describe("parseReplay error handling", () => {
     w.writeU8(0x42);
     w.writeBytes(new Uint8Array([1, 2, 3, 4, 5, 6]));
 
-    w.writeBytes(
-      eventBytes.subarray(matchStartStart, matchStartStart + 1 + 132),
-    );
+    w.writeBytes(matchStartBytes);
     w.writeU8(EventCode.MatchEnd);
     w.writeI32(0);
     w.writeU8(1);
@@ -195,8 +198,7 @@ describe("parseReplay error handling", () => {
   });
 
   it("throws when a frame+port has a StateFrame with no matching InputFrame", async () => {
-    const eventBytes = await realEventBytes();
-    const matchStartStart = 26;
+    const matchStartBytes = await realMatchStartBytes();
 
     const w = new BinaryWriter();
     w.writeU8(EventCode.EventPayloads);
@@ -212,9 +214,7 @@ describe("parseReplay error handling", () => {
     w.writeU8(EventCode.MatchResult);
     w.writeU16(4);
 
-    w.writeBytes(
-      eventBytes.subarray(matchStartStart, matchStartStart + 1 + 132),
-    );
+    w.writeBytes(matchStartBytes);
     w.writeU8(EventCode.MatchSettings);
     w.writeBytes(new Uint8Array(32));
 
@@ -291,12 +291,7 @@ describe("parseReplay error handling", () => {
   });
 
   it("parses a core-only (gameFamily empty) file with only InputFrame per port", async () => {
-    const eventBytes = await realEventBytes();
-    const matchStartStart = 26;
-    const matchStartBytes = eventBytes.subarray(
-      matchStartStart,
-      matchStartStart + 1 + 132,
-    );
+    const matchStartBytes = await realMatchStartBytes();
 
     const w = new BinaryWriter();
     w.writeU8(EventCode.EventPayloads);
@@ -334,12 +329,7 @@ describe("parseReplay error handling", () => {
   });
 
   it("parses an unrecognized future gameFamily as core-only, skipping its extension events by declared size", async () => {
-    const eventBytes = await realEventBytes();
-    const matchStartStart = 26;
-    const matchStartBytes = eventBytes.subarray(
-      matchStartStart,
-      matchStartStart + 1 + 132,
-    );
+    const matchStartBytes = await realMatchStartBytes();
 
     // Even if another game family reuses event code 0x04 with a completely
     // different layout/size, parseReplay skips it via EventPayloads rather
@@ -383,12 +373,7 @@ describe("parseReplay error handling", () => {
   });
 
   it("skips trailing bytes appended to known events in a future smash64 familyVersion", async () => {
-    const eventBytes = await realEventBytes();
-    const matchStartStart = 26;
-    const matchStartBytes = eventBytes.subarray(
-      matchStartStart,
-      matchStartStart + 1 + 132,
-    );
+    const matchStartBytes = await realMatchStartBytes();
 
     const w = new BinaryWriter();
     w.writeU8(EventCode.EventPayloads);
@@ -398,7 +383,7 @@ describe("parseReplay error handling", () => {
     w.writeU8(EventCode.InputFrame);
     w.writeU16(9);
     w.writeU8(EventCode.MatchSettings);
-    w.writeU16(76 + 4); // 4 trailing bytes from a hypothetical family v3
+    w.writeU16(87 + 4); // 4 trailing bytes from a hypothetical family v5
     w.writeU8(EventCode.MatchEnd);
     w.writeU16(5);
     w.writeU8(EventCode.MatchResult);
@@ -407,7 +392,7 @@ describe("parseReplay error handling", () => {
     w.writeBytes(matchStartBytes);
     w.writeU8(EventCode.MatchSettings);
     w.writeU8(0x06); // stageId: Dream Land
-    w.writeBytes(new Uint8Array(75));
+    w.writeBytes(new Uint8Array(86));
     w.writeBytes(new Uint8Array([0xde, 0xad, 0xbe, 0xef])); // future trailing field
     w.writeU8(EventCode.MatchEnd);
     w.writeI32(0);
@@ -419,24 +404,19 @@ describe("parseReplay error handling", () => {
     w.writeI8(-1);
 
     const bytes = await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
-      familyVersion: 3,
+      familyVersion: 5,
     });
     const parsed = await parseReplay(bytes);
 
     expect(parsed.header.version).toBe(6);
-    expect(parsed.header.familyVersion).toBe(3);
+    expect(parsed.header.familyVersion).toBe(5);
     expect(parsed.matchSettings?.stageId).toBe(0x06);
     expect(parsed.matchSettings?.teamAttack).toBe(false);
     expect(parsed.matchResult?.placements).toEqual([2, -1, -1, -1]);
   });
 
   it("reads a smash64 family v1 file's 75-byte MatchSettings without teamAttack", async () => {
-    const eventBytes = await realEventBytes();
-    const matchStartStart = 26;
-    const matchStartBytes = eventBytes.subarray(
-      matchStartStart,
-      matchStartStart + 1 + 132,
-    );
+    const matchStartBytes = await realMatchStartBytes();
 
     const w = new BinaryWriter();
     w.writeU8(EventCode.EventPayloads);
@@ -508,12 +488,7 @@ describe("parseReplay legacy v5 compatibility", () => {
   });
 
   it("reads a legacy v5 schema-1 file with smaller 32/50/25-byte payloads without inventing absent fields", async () => {
-    const eventBytes = await realEventBytes();
-    const matchStartStart = 26;
-    const matchStartBytes = eventBytes.subarray(
-      matchStartStart,
-      matchStartStart + 1 + 132,
-    );
+    const matchStartBytes = await realMatchStartBytes();
 
     const w = new BinaryWriter();
     w.writeU8(EventCode.EventPayloads);
@@ -620,12 +595,7 @@ describe("parseReplay legacy v5 compatibility", () => {
   });
 
   it("reads a legacy v5 core-only file", async () => {
-    const eventBytes = await realEventBytes();
-    const matchStartStart = 26;
-    const matchStartBytes = eventBytes.subarray(
-      matchStartStart,
-      matchStartStart + 1 + 132,
-    );
+    const matchStartBytes = await realMatchStartBytes();
 
     const w = new BinaryWriter();
     w.writeU8(EventCode.EventPayloads);
@@ -762,5 +732,878 @@ describe("parseReplay legacy v5 compatibility", () => {
     );
     expect(parsed.matchSettings?.stageId).toBe(0x06);
     expect(parsed.matchSettings).not.toHaveProperty("rngSeed");
+  });
+});
+
+describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () => {
+  /** Helper to write a minimal 71-byte StateFrame into `w`. */
+  function writeRawStateFrame(
+    w: BinaryWriter,
+    frame: number,
+    port: number,
+    actionStateId = 0x000a,
+  ): void {
+    w.writeU8(EventCode.StateFrame);
+    w.writeI32(frame);
+    w.writeU8(port);
+    w.writeU8(0x01); // Fox
+    w.writeU16(actionStateId);
+    w.writeF32(0); // positionX
+    w.writeF32(0); // positionY
+    w.writeI32(1); // facingDirection
+    w.writeF32(0); // velocityX
+    w.writeF32(0); // velocityY
+    w.writeU32(0); // damagePercent
+    w.writeI8(2); // stocksRemaining
+    w.writeU8(0); // jumpsRemaining
+    w.writeU8(0); // grounded
+    w.writeU8(1); // hurtboxState
+    w.writeU16(0); // hitstunCounter
+    w.writeU32(0); // actionFrameCounter
+    w.writeU32(0); // comboHitCount
+    w.writeU32(0); // comboDamage
+    w.writeF32(1); // scaleX
+    w.writeF32(1); // scaleY
+    w.writeI32(0); // characterSpecific
+    w.writeI32(55); // shieldHealth
+    w.writeU8(1); // specialHitStatus
+    w.writeF32(0); // knockbackResist
+  }
+
+  function writeRawInputFrame(
+    w: BinaryWriter,
+    frame: number,
+    port: number,
+    buttons = 0,
+    stickX = 0,
+    stickY = 0,
+  ): void {
+    w.writeU8(EventCode.InputFrame);
+    w.writeI32(frame);
+    w.writeU8(port);
+    w.writeU16(buttons);
+    w.writeI8(stickX);
+    w.writeI8(stickY);
+  }
+
+  function writeRawPauseFrame(
+    w: BinaryWriter,
+    frame: number,
+    pauseIndex: number,
+    port: number,
+    buttons: number,
+    stickX: number,
+    stickY: number,
+    pausingPort: number,
+  ): void {
+    w.writeU8(EventCode.PauseFrame);
+    w.writeI32(frame);
+    w.writeU32(pauseIndex);
+    w.writeU8(port);
+    w.writeU16(buttons);
+    w.writeI8(stickX);
+    w.writeI8(stickY);
+    w.writeU8(pausingPort);
+  }
+
+  function writeRawMatchSettings87(
+    w: BinaryWriter,
+    options: {
+      stageId?: number;
+      teamAttack?: boolean;
+      sceneSeed?: number;
+      sceneSeedValid?: boolean;
+      sceneSeedDraws?: number;
+      sceneSeedPrev?: number;
+    } = {},
+  ): void {
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU8(options.stageId ?? 0x06); // Dream Land
+    w.writeBytes(new Uint8Array(74)); // rest of v1 75-byte MatchSettings
+    w.writeU8(options.teamAttack ? 1 : 0); // 0x4B: teamAttack
+    w.writeI32(options.sceneSeed ?? 0); // 0x4C: sceneSeed
+    w.writeU8(options.sceneSeedValid ? 1 : 0); // 0x50: sceneSeedValid
+    w.writeU16(options.sceneSeedDraws ?? 0); // 0x51: sceneSeedDraws
+    w.writeI32(options.sceneSeedPrev ?? 0); // 0x53: sceneSeedPrev
+  }
+
+  it("parses a familyVersion 3 file (with SessionSettings/CheatCode/RngSeed, no PauseFrame) without regression", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+    const w = new BinaryWriter();
+
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(11);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.InputFrame);
+    w.writeU16(9);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(0x0a); // SessionSettings (core)
+    w.writeU16(16);
+    w.writeU8(0x0b); // CheatCode (core)
+    w.writeU16(14);
+    w.writeU8(EventCode.StateFrame);
+    w.writeU16(71);
+    w.writeU8(EventCode.ItemUpdate);
+    w.writeU16(33);
+    w.writeU8(EventCode.StageHazardUpdate);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(87);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+    w.writeU8(EventCode.RngSeed);
+    w.writeU16(8);
+
+    w.writeBytes(matchStartBytes);
+    // SessionSettings (0x0A, 16 bytes) and CheatCode (0x0B, 14 bytes) skipped via EventPayloads
+    w.writeU8(0x0a);
+    w.writeBytes(new Uint8Array(16));
+    w.writeU8(0x0b);
+    w.writeBytes(new Uint8Array(14));
+
+    writeRawMatchSettings87(w, {
+      stageId: 0x06,
+      teamAttack: true,
+      sceneSeed: 0x0badc0de,
+      sceneSeedValid: true,
+      sceneSeedDraws: 7,
+      sceneSeedPrev: 0x0badc0de,
+    });
+
+    for (let f = 0; f < 3; f++) {
+      writeRawInputFrame(w, f, 0, f === 1 ? 0x8000 : 0, 10, -10);
+      writeRawStateFrame(w, f, 0);
+      if (f === 0 || f === 2) {
+        w.writeU8(EventCode.RngSeed);
+        w.writeI32(f);
+        w.writeI32(0x1000 + f);
+      }
+    }
+
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(2);
+    w.writeU8(1);
+    w.writeU8(EventCode.MatchResult);
+    w.writeI8(2);
+    w.writeI8(-1);
+    w.writeI8(-1);
+    w.writeI8(-1);
+
+    const bytes = await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+      familyVersion: 3,
+    });
+    const parsed = await parseReplay(bytes);
+
+    expect(parsed.header.familyVersion).toBe(3);
+    expect(parsed.matchSettings?.teamAttack).toBe(true);
+    expect(parsed.matchSettings?.sceneSeed).toBe(0x0badc0de);
+    expect(parsed.matchSettings?.sceneSeedValid).toBe(true);
+    expect(parsed.matchSettings?.sceneSeedDraws).toBe(7);
+    expect(parsed.matchSettings?.sceneSeedPrev).toBe(0x0badc0de);
+    expect(parsed.frames).toHaveLength(3);
+    expect(parsed.frames.map((f) => f.frame)).toEqual([0, 1, 2]);
+    expect(parsed.frames[0]?.rngSeed).toBe(0x1000);
+    expect(parsed.frames[1]?.rngSeed).toBeUndefined();
+    expect(parsed.frames[2]?.rngSeed).toBe(0x1002);
+    expect(parsed.countdownFrames).toEqual([]);
+    expect(parsed.pauses).toEqual([]);
+    // Distinguishes "pauses unknown in v3" from "0 pauses recorded in v4"
+    expect(parsed.hasPauseData).toBe(false);
+  });
+
+  it("distinguishes v4 with zero pauses (hasPauseData: true) from v3 (hasPauseData: false)", async () => {
+    const parsedV4 = await parseReplay(
+      await serializeReplay(makeReplay({ hasPauseData: true })),
+    );
+    expect(parsedV4.header.familyVersion).toBe(4);
+    expect(parsedV4.hasPauseData).toBe(true);
+    expect(parsedV4.pauses).toEqual([]);
+    expect(parsedV4.countdownFrames).toEqual([]);
+    expect(parsedV4.frames).toHaveLength(3);
+
+    const parsedV3 = await parseReplay(await serializeReplay(makeReplay()));
+    expect(parsedV3.header.familyVersion).toBe(3);
+    expect(parsedV3.hasPauseData).toBe(false);
+    expect(parsedV3.pauses).toEqual([]);
+    expect(parsedV3.countdownFrames).toEqual([]);
+    expect(parsedV3.frames).toHaveLength(3);
+  });
+
+  it("parses v4 negative countdown frames (-N..-1) into countdownFrames while keeping frames strictly >= 0", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+    const w = new BinaryWriter();
+
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(10);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.InputFrame);
+    w.writeU16(9);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.StateFrame);
+    w.writeU16(71);
+    w.writeU8(EventCode.ItemUpdate);
+    w.writeU16(33);
+    w.writeU8(EventCode.StageHazardUpdate);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(87);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+    w.writeU8(EventCode.RngSeed);
+    w.writeU16(8);
+    w.writeU8(EventCode.PauseFrame);
+    w.writeU16(14);
+
+    w.writeBytes(matchStartBytes);
+    writeRawMatchSettings87(w);
+
+    // Countdown frames -3, -2, -1 (with raw device inputs, StateFrame, RngSeed, ItemUpdate, StageHazardUpdate)
+    for (const f of [-3, -2, -1]) {
+      writeRawInputFrame(w, f, 0, 0x1000, 100, -100); // Start held + raw stick > 80
+      writeRawStateFrame(w, f, 0, 0x0005); // Entry
+      writeRawInputFrame(w, f, 1, 0, 0, 0);
+      writeRawStateFrame(w, f, 1, 0x0005);
+      if (f === -3) {
+        w.writeU8(EventCode.RngSeed);
+        w.writeI32(f);
+        w.writeI32(0x11111111);
+      }
+      if (f === -2) {
+        w.writeU8(EventCode.ItemUpdate);
+        w.writeI32(f);
+        w.writeU32(0x80200000);
+        w.writeU8(4); // Item
+        w.writeI32(0x00); // Crate
+        w.writeF32(5);
+        w.writeF32(6);
+        w.writeF32(0);
+        w.writeF32(1);
+        w.writeF32(1);
+      }
+      if (f === -1) {
+        w.writeU8(EventCode.StageHazardUpdate);
+        w.writeI32(f);
+        w.writeU8(0x01); // Whispy blowing left
+      }
+    }
+
+    // Ongoing frames 0, 1, 2
+    for (const f of [0, 1, 2]) {
+      writeRawInputFrame(w, f, 0, 0x8000, 40, 0);
+      writeRawStateFrame(w, f, 0, 0x000a);
+      writeRawInputFrame(w, f, 1, 0, -40, 0);
+      writeRawStateFrame(w, f, 1, 0x000a);
+    }
+
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(2);
+    w.writeU8(1);
+    w.writeU8(EventCode.MatchResult);
+    w.writeI8(2);
+    w.writeI8(1);
+    w.writeI8(-1);
+    w.writeI8(-1);
+
+    const parsed = await parseReplay(
+      await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+        familyVersion: 4,
+      }),
+    );
+
+    expect(parsed.header.familyVersion).toBe(4);
+    // CRITICAL: frames (and frames.length) MUST contain ONLY frame >= 0
+    expect(parsed.frames).toHaveLength(3);
+    expect(parsed.frames.map((f) => f.frame)).toEqual([0, 1, 2]);
+
+    // Countdown frames are sorted ascending -3..-1 with full event data
+    expect(parsed.countdownFrames).toHaveLength(3);
+    expect(parsed.countdownFrames?.map((f) => f.frame)).toEqual([-3, -2, -1]);
+    expect(parsed.countdownFrames?.[0]?.ports[0]?.input.stickX).toBe(100);
+    expect(parsed.countdownFrames?.[0]?.ports[0]?.input.stickY).toBe(-100);
+    expect(parsed.countdownFrames?.[0]?.ports[0]?.state?.actionStateId).toBe(
+      0x0005,
+    );
+    expect(parsed.countdownFrames?.[0]?.rngSeed).toBe(0x11111111);
+    expect(parsed.countdownFrames?.[1]?.items).toHaveLength(1);
+    expect(parsed.countdownFrames?.[1]?.items?.[0]?.frame).toBe(-2);
+    expect(parsed.countdownFrames?.[2]?.hazardFlags).toBe(0x01);
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.pauses).toEqual([]);
+  });
+
+  it("parses v4 PauseFrame (0x0D, 14 bytes) across all 4 ports, multiple pauses, and 20-frame unpause restore", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+    const w = new BinaryWriter();
+
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(10);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.InputFrame);
+    w.writeU16(9);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.StateFrame);
+    w.writeU16(71);
+    w.writeU8(EventCode.ItemUpdate);
+    w.writeU16(33);
+    w.writeU8(EventCode.StageHazardUpdate);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(87);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+    w.writeU8(EventCode.RngSeed);
+    w.writeU16(8);
+    w.writeU8(EventCode.PauseFrame);
+    w.writeU16(14);
+
+    w.writeBytes(matchStartBytes);
+    writeRawMatchSettings87(w);
+
+    // Frame 0
+    writeRawInputFrame(w, 0, 0);
+    writeRawStateFrame(w, 0, 0);
+    writeRawInputFrame(w, 0, 1);
+    writeRawStateFrame(w, 0, 1);
+
+    // Pause 1 after frame 0: port 1 pauses (2 paused frames + 1 unpause START + 20 restore frames = 23 total)
+    for (let idx = 0; idx < 23; idx++) {
+      for (let port = 0; port < 4; port++) {
+        const buttons =
+          port === 1 && (idx === 0 || idx === 2)
+            ? 0x1000
+            : port === 3
+              ? 0x0010
+              : 0;
+        const stickX = port === 1 && idx === 1 ? 105 : 0; // raw unclamped camera pan
+        const stickY = port === 1 && idx === 1 ? -95 : 0;
+        writeRawPauseFrame(w, 0, idx, port, buttons, stickX, stickY, 1);
+      }
+    }
+
+    // Frame 1 & Frame 2
+    for (const f of [1, 2]) {
+      writeRawInputFrame(w, f, 0);
+      writeRawStateFrame(w, f, 0);
+      writeRawInputFrame(w, f, 1);
+      writeRawStateFrame(w, f, 1);
+    }
+
+    // Pause 2 after frame 2: unseated port 2 pauses (PlayerNA -> 0 restore frames: entry + unpause = 2 frames)
+    for (let idx = 0; idx < 2; idx++) {
+      for (let port = 0; port < 4; port++) {
+        writeRawPauseFrame(w, 2, idx, port, port === 2 ? 0x1000 : 0, 0, 0, 2);
+      }
+    }
+
+    // Frame 3
+    writeRawInputFrame(w, 3, 0);
+    writeRawStateFrame(w, 3, 0);
+    writeRawInputFrame(w, 3, 1);
+    writeRawStateFrame(w, 3, 1);
+
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(3);
+    w.writeU8(1);
+    w.writeU8(EventCode.MatchResult);
+    w.writeI8(2);
+    w.writeI8(1);
+    w.writeI8(-1);
+    w.writeI8(-1);
+
+    const parsed = await parseReplay(
+      await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+        familyVersion: 4,
+      }),
+    );
+
+    // Ongoing frames unaffected by pauses
+    expect(parsed.frames).toHaveLength(4);
+    expect(parsed.frames.map((f) => f.frame)).toEqual([0, 1, 2, 3]);
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.pauses).toHaveLength(2);
+
+    const p1 = parsed.pauses![0]!;
+    expect(p1.afterFrame).toBe(0);
+    expect(p1.pausingPort).toBe(1);
+    expect(p1.frames).toHaveLength(23);
+    expect(p1.frames[0]?.pauseIndex).toBe(0);
+    expect(p1.frames[0]?.ports[1]?.buttons).toBe(0x1000);
+    expect(p1.frames[1]?.ports[1]?.stickX).toBe(105);
+    expect(p1.frames[1]?.ports[1]?.stickY).toBe(-95);
+    expect(p1.frames[0]?.ports[3]?.buttons).toBe(0x0010); // unseated port 3 captured
+    expect(p1.frames[22]?.pauseIndex).toBe(22);
+
+    const p2 = parsed.pauses![1]!;
+    expect(p2.afterFrame).toBe(2);
+    expect(p2.pausingPort).toBe(2); // unseated port 2 initiated pause
+    expect(p2.frames).toHaveLength(2);
+    expect(Object.keys(p2.frames[0]!.ports).sort()).toEqual([
+      "0",
+      "1",
+      "2",
+      "3",
+    ]);
+  });
+
+  it("parses a v4 pre-GO abort (finalFrame === -1, frames.length === 0, countdownFrames populated)", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+    const w = new BinaryWriter();
+
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(10);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.InputFrame);
+    w.writeU16(9);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.StateFrame);
+    w.writeU16(71);
+    w.writeU8(EventCode.ItemUpdate);
+    w.writeU16(33);
+    w.writeU8(EventCode.StageHazardUpdate);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(87);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+    w.writeU8(EventCode.RngSeed);
+    w.writeU16(8);
+    w.writeU8(EventCode.PauseFrame);
+    w.writeU16(14);
+
+    w.writeBytes(matchStartBytes);
+    writeRawMatchSettings87(w);
+
+    for (const f of [-3, -2, -1]) {
+      writeRawInputFrame(w, f, 0);
+      writeRawStateFrame(w, f, 0, 0x0005);
+      writeRawInputFrame(w, f, 1);
+      writeRawStateFrame(w, f, 1, 0x0005);
+    }
+
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(-1); // pre-GO abort sentinel
+    w.writeU8(0); // aborted
+    w.writeU8(EventCode.MatchResult);
+    w.writeI8(2);
+    w.writeI8(2);
+    w.writeI8(-1);
+    w.writeI8(-1);
+
+    const parsed = await parseReplay(
+      await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+        familyVersion: 4,
+      }),
+    );
+
+    expect(parsed.frames).toEqual([]);
+    expect(parsed.frames).toHaveLength(0);
+    expect(parsed.countdownFrames?.map((f) => f.frame)).toEqual([-3, -2, -1]);
+    expect(parsed.matchEnd).toEqual({ finalFrame: -1, endReason: "aborted" });
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.pauses).toEqual([]);
+  });
+
+  it("handles forward-compat sizing and error cases for PauseFrame (0x0D)", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+
+    // 1. Extra trailing bytes (18 bytes instead of 14) are skipped cleanly
+    const wExtra = new BinaryWriter();
+    wExtra.writeU8(EventCode.EventPayloads);
+    wExtra.writeU8(7);
+    wExtra.writeU8(EventCode.MatchStart);
+    wExtra.writeU16(132);
+    wExtra.writeU8(EventCode.InputFrame);
+    wExtra.writeU16(9);
+    wExtra.writeU8(EventCode.StateFrame);
+    wExtra.writeU16(71);
+    wExtra.writeU8(EventCode.MatchSettings);
+    wExtra.writeU16(87);
+    wExtra.writeU8(EventCode.PauseFrame);
+    wExtra.writeU16(18); // 14 + 4 future trailing bytes
+    wExtra.writeU8(EventCode.MatchEnd);
+    wExtra.writeU16(5);
+    wExtra.writeU8(EventCode.MatchResult);
+    wExtra.writeU16(4);
+
+    wExtra.writeBytes(matchStartBytes);
+    writeRawMatchSettings87(wExtra);
+    writeRawInputFrame(wExtra, 0, 0);
+    writeRawStateFrame(wExtra, 0, 0);
+    writeRawPauseFrame(wExtra, 0, 0, 0, 0x1000, 12, -12, 0);
+    wExtra.writeBytes(new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd])); // trailing bytes
+    wExtra.writeU8(EventCode.MatchEnd);
+    wExtra.writeI32(0);
+    wExtra.writeU8(1);
+    wExtra.writeU8(EventCode.MatchResult);
+    wExtra.writeI8(1);
+    wExtra.writeI8(-1);
+    wExtra.writeI8(-1);
+    wExtra.writeI8(-1);
+
+    const parsedExtra = await parseReplay(
+      await buildRawFile(wExtra.toUint8Array(), SMASH_64_FAMILY, {
+        familyVersion: 5,
+      }),
+    );
+    expect(parsedExtra.hasPauseData).toBe(true);
+    expect(parsedExtra.pauses).toHaveLength(1);
+    expect(parsedExtra.pauses?.[0]?.frames[0]?.ports[0]).toEqual({
+      frame: 0,
+      pauseIndex: 0,
+      port: 0,
+      buttons: 0x1000,
+      stickX: 12,
+      stickY: -12,
+      pausingPort: 0,
+    });
+
+    // 2. Under-declared PauseFrame size (< 14 bytes) throws ReplayParseError
+    const wUnder = new BinaryWriter();
+    wUnder.writeU8(EventCode.EventPayloads);
+    wUnder.writeU8(5);
+    wUnder.writeU8(EventCode.MatchStart);
+    wUnder.writeU16(132);
+    wUnder.writeU8(EventCode.MatchSettings);
+    wUnder.writeU16(87);
+    wUnder.writeU8(EventCode.PauseFrame);
+    wUnder.writeU16(10); // too small (< 14)
+    wUnder.writeU8(EventCode.MatchEnd);
+    wUnder.writeU16(5);
+    wUnder.writeU8(EventCode.MatchResult);
+    wUnder.writeU16(4);
+    wUnder.writeBytes(matchStartBytes);
+    writeRawMatchSettings87(wUnder);
+    wUnder.writeU8(EventCode.PauseFrame);
+    wUnder.writeBytes(new Uint8Array(10));
+    wUnder.writeU8(EventCode.MatchEnd);
+    wUnder.writeI32(0);
+    wUnder.writeU8(1);
+    wUnder.writeU8(EventCode.MatchResult);
+    wUnder.writeBytes(new Uint8Array(4));
+
+    await expect(
+      parseReplay(
+        await buildRawFile(wUnder.toUint8Array(), SMASH_64_FAMILY, {
+          familyVersion: 4,
+        }),
+      ),
+    ).rejects.toThrow(ReplayParseError);
+  });
+
+  it("throws when a negative countdown frame has a StateFrame with no matching InputFrame", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+    const w = new BinaryWriter();
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(5);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.StateFrame);
+    w.writeU16(71);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(87);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+
+    w.writeBytes(matchStartBytes);
+    writeRawMatchSettings87(w);
+    writeRawStateFrame(w, -5, 0);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(-1);
+    w.writeU8(0);
+    w.writeU8(EventCode.MatchResult);
+    w.writeBytes(new Uint8Array(4));
+
+    await expect(
+      parseReplay(
+        await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+          familyVersion: 4,
+        }),
+      ),
+    ).rejects.toThrow(/frame -5 port 0 has a StateFrame but no InputFrame/);
+  });
+
+  it("throws ReplayParseError on duplicate (frame, pauseIndex, port) PauseFrame entries", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+    const w = new BinaryWriter();
+
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(7);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.InputFrame);
+    w.writeU16(9);
+    w.writeU8(EventCode.StateFrame);
+    w.writeU16(71);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(87);
+    w.writeU8(EventCode.PauseFrame);
+    w.writeU16(14);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+
+    w.writeBytes(matchStartBytes);
+    writeRawMatchSettings87(w);
+    writeRawInputFrame(w, 0, 0);
+    writeRawStateFrame(w, 0, 0);
+    // Two PauseFrame events with identical (frame=0, pauseIndex=0, port=0)
+    writeRawPauseFrame(w, 0, 0, 0, 0x1000, 0, 0, 0);
+    writeRawPauseFrame(w, 0, 0, 0, 0x0000, 0, 0, 0);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(0);
+    w.writeU8(1);
+    w.writeU8(EventCode.MatchResult);
+    w.writeBytes(new Uint8Array(4));
+
+    const bytes = await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+      familyVersion: 4,
+    });
+    await expect(parseReplay(bytes)).rejects.toThrow(ReplayParseError);
+    await expect(parseReplay(bytes)).rejects.toThrow(
+      /duplicate PauseFrame for frame 0 pauseIndex 0 port 0/,
+    );
+  });
+
+  it("does not create synthetic frames from orphan RngSeed events", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+    const w = new BinaryWriter();
+
+    w.writeU8(EventCode.EventPayloads);
+    w.writeU8(7);
+    w.writeU8(EventCode.MatchStart);
+    w.writeU16(132);
+    w.writeU8(EventCode.InputFrame);
+    w.writeU16(9);
+    w.writeU8(EventCode.StateFrame);
+    w.writeU16(71);
+    w.writeU8(EventCode.MatchSettings);
+    w.writeU16(87);
+    w.writeU8(EventCode.RngSeed);
+    w.writeU16(8);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeU16(5);
+    w.writeU8(EventCode.MatchResult);
+    w.writeU16(4);
+
+    w.writeBytes(matchStartBytes);
+    writeRawMatchSettings87(w);
+    writeRawInputFrame(w, 0, 0);
+    writeRawStateFrame(w, 0, 0);
+    w.writeU8(EventCode.RngSeed);
+    w.writeI32(0);
+    w.writeI32(0x11111111);
+    // Orphan RngSeed for frame 99 (no InputFrame/StateFrame) and -50
+    w.writeU8(EventCode.RngSeed);
+    w.writeI32(99);
+    w.writeI32(0x22222222);
+    w.writeU8(EventCode.RngSeed);
+    w.writeI32(-50);
+    w.writeI32(0x33333333);
+    w.writeU8(EventCode.MatchEnd);
+    w.writeI32(0);
+    w.writeU8(1);
+    w.writeU8(EventCode.MatchResult);
+    w.writeBytes(new Uint8Array(4));
+
+    const parsed = await parseReplay(
+      await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+        familyVersion: 3,
+      }),
+    );
+
+    expect(parsed.frames).toHaveLength(1);
+    expect(parsed.frames[0]?.frame).toBe(0);
+    expect(parsed.frames[0]?.rngSeed).toBe(0x11111111);
+    expect(parsed.countdownFrames).toEqual([]);
+  });
+
+  it("parses a real trimmed RMG-K v4 recording with countdown frames and a 4-port pause span", async () => {
+    const bytes = new Uint8Array(
+      readFileSync(new URL("./fixtures/real-v4-trimmed.rmgr", import.meta.url)),
+    );
+    const parsed = await parseReplay(bytes);
+
+    expect(parsed.header.version).toBe(6);
+    expect(parsed.header.familyVersion).toBe(4);
+    expect(parsed.header.gameFamily).toBe(SMASH_64_FAMILY);
+    expect(parsed.header.goodName).toBe(
+      "Nintendo All-Star! Dairantou Smash Brothers (J) [!]",
+    );
+    expect(parsed.matchStart.playerNames).toEqual(["nue", "toKa", "", ""]);
+    expect(parsed.matchSettings?.sceneSeedValid).toBe(true);
+    expect(parsed.matchSettings?.sceneSeed).toBe(-1009147660);
+    expect(parsed.matchSettings?.sceneSeedDraws).toBe(3);
+
+    expect(parsed.countdownFrames?.map((f) => f.frame)).toEqual([
+      -391, -390, -2, -1,
+    ]);
+    expect(parsed.countdownFrames?.[0]?.rngSeed).toBe(357323161);
+    expect(parsed.frames.map((f) => f.frame)).toEqual([0, 1, 18829, 18830]);
+
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.pauses).toHaveLength(1);
+    const pause = parsed.pauses![0]!;
+    expect(pause.afterFrame).toBe(18829);
+    expect(pause.pausingPort).toBe(0);
+    expect(pause.frames).toHaveLength(11);
+    expect(Object.keys(pause.frames[0]!.ports).sort()).toEqual([
+      "0",
+      "1",
+      "2",
+      "3",
+    ]);
+    expect(pause.frames[0]?.ports[0]?.buttons).toBe(0x1000); // START
+    expect(parsed.matchEnd).toEqual({
+      finalFrame: 19003,
+      endReason: "normal",
+    });
+
+    // Re-serializing preserves v4, countdownFrames, pauses, and hasPauseData
+    const resaved = await parseReplay(
+      await serializeReplay({
+        gameFamily: parsed.header.gameFamily,
+        goodName: parsed.header.goodName,
+        clientName: parsed.header.clientName,
+        recordedAtEpochMillis: parsed.header.recordedAtEpochMillis,
+        matchStart: parsed.matchStart,
+        matchSettings: parsed.matchSettings,
+        frames: parsed.frames,
+        ...(parsed.countdownFrames !== undefined
+          ? { countdownFrames: parsed.countdownFrames }
+          : {}),
+        ...(parsed.pauses !== undefined ? { pauses: parsed.pauses } : {}),
+        ...(parsed.hasPauseData !== undefined
+          ? { hasPauseData: parsed.hasPauseData }
+          : {}),
+        matchEnd: parsed.matchEnd,
+        matchResult: parsed.matchResult,
+      }),
+    );
+    expect(resaved.header.familyVersion).toBe(4);
+    expect(resaved.hasPauseData).toBe(true);
+    expect(resaved.countdownFrames).toEqual(parsed.countdownFrames);
+    expect(resaved.frames).toEqual(parsed.frames);
+    expect(resaved.pauses).toEqual(parsed.pauses);
+  });
+
+  it("throws ReplayParseError on out-of-range PauseFrame frame, port, pausingPort, or mid-span pausingPort change", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+
+    async function buildWithPauseEvents(
+      pauseEvents: Array<{
+        frame: number;
+        pauseIndex: number;
+        port: number;
+        pausingPort: number;
+      }>,
+    ): Promise<Uint8Array> {
+      const w = new BinaryWriter();
+      w.writeU8(EventCode.EventPayloads);
+      w.writeU8(7);
+      w.writeU8(EventCode.MatchStart);
+      w.writeU16(132);
+      w.writeU8(EventCode.InputFrame);
+      w.writeU16(9);
+      w.writeU8(EventCode.StateFrame);
+      w.writeU16(71);
+      w.writeU8(EventCode.MatchSettings);
+      w.writeU16(87);
+      w.writeU8(EventCode.PauseFrame);
+      w.writeU16(14);
+      w.writeU8(EventCode.MatchEnd);
+      w.writeU16(5);
+      w.writeU8(EventCode.MatchResult);
+      w.writeU16(4);
+
+      w.writeBytes(matchStartBytes);
+      writeRawMatchSettings87(w);
+      writeRawInputFrame(w, 0, 0);
+      writeRawStateFrame(w, 0, 0);
+      for (const ev of pauseEvents) {
+        writeRawPauseFrame(
+          w,
+          ev.frame,
+          ev.pauseIndex,
+          ev.port,
+          0,
+          0,
+          0,
+          ev.pausingPort,
+        );
+      }
+      w.writeU8(EventCode.MatchEnd);
+      w.writeI32(0);
+      w.writeU8(1);
+      w.writeU8(EventCode.MatchResult);
+      w.writeBytes(new Uint8Array(4));
+
+      return buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+        familyVersion: 4,
+      });
+    }
+
+    // Negative frame
+    const negFrameBytes = await buildWithPauseEvents([
+      { frame: -1, pauseIndex: 0, port: 0, pausingPort: 0 },
+    ]);
+    await expect(parseReplay(negFrameBytes)).rejects.toThrow(ReplayParseError);
+    await expect(parseReplay(negFrameBytes)).rejects.toThrow(
+      /invalid PauseFrame frame -1/,
+    );
+
+    // Invalid port (> 3)
+    const badPortBytes = await buildWithPauseEvents([
+      { frame: 0, pauseIndex: 0, port: 7, pausingPort: 0 },
+    ]);
+    await expect(parseReplay(badPortBytes)).rejects.toThrow(ReplayParseError);
+    await expect(parseReplay(badPortBytes)).rejects.toThrow(
+      /invalid PauseFrame port 7/,
+    );
+
+    // Invalid pausingPort (> 3)
+    const badPausingPortBytes = await buildWithPauseEvents([
+      { frame: 0, pauseIndex: 0, port: 0, pausingPort: 4 },
+    ]);
+    await expect(parseReplay(badPausingPortBytes)).rejects.toThrow(
+      ReplayParseError,
+    );
+    await expect(parseReplay(badPausingPortBytes)).rejects.toThrow(
+      /invalid PauseFrame pausingPort 4/,
+    );
+
+    // pausingPort changes within one pause span (across ports on same pauseIndex)
+    const changedSameIndexBytes = await buildWithPauseEvents([
+      { frame: 0, pauseIndex: 0, port: 0, pausingPort: 0 },
+      { frame: 0, pauseIndex: 0, port: 1, pausingPort: 2 },
+    ]);
+    await expect(parseReplay(changedSameIndexBytes)).rejects.toThrow(
+      ReplayParseError,
+    );
+    await expect(parseReplay(changedSameIndexBytes)).rejects.toThrow(
+      /pausingPort changed within pause after frame 0/,
+    );
+
+    // pausingPort changes within one pause span (across pauseIndex 0 -> 1)
+    const changedNextIndexBytes = await buildWithPauseEvents([
+      { frame: 0, pauseIndex: 0, port: 0, pausingPort: 1 },
+      { frame: 0, pauseIndex: 1, port: 0, pausingPort: 3 },
+    ]);
+    await expect(parseReplay(changedNextIndexBytes)).rejects.toThrow(
+      ReplayParseError,
+    );
+    await expect(parseReplay(changedNextIndexBytes)).rejects.toThrow(
+      /pausingPort changed within pause after frame 0/,
+    );
   });
 });

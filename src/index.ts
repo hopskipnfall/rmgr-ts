@@ -2,7 +2,10 @@ export { parseReplay, ReplayParseError } from "./parse.js";
 export { serializeReplay } from "./serialize.js";
 export { deflate, inflate } from "./compression.js";
 export {
+  getAllFrames,
   getFrame,
+  getPauseAfterFrame,
+  getPauseFrames,
   getPortColor,
   getPortTimeline,
   getSeatedPorts,
@@ -116,6 +119,9 @@ export type {
   MatchResult,
   MatchSettings,
   MatchStart,
+  PauseFrame,
+  PauseSpan,
+  PausedFrame,
   PortIndex,
   RemixGameplaySettings,
   RemixStageSettings,

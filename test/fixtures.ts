@@ -6,6 +6,9 @@ import type {
   MatchResult,
   MatchSettings,
   MatchStart,
+  PauseFrame,
+  PauseSpan,
+  PausedFrame,
   PortIndex,
   RemixGameplaySettings,
   RemixStageSettings,
@@ -99,6 +102,10 @@ export function makeMatchSettings(
     gameplaySettings: makeGameplaySettings(),
     stageSettings: makeStageSettings(),
     teamAttack: false,
+    sceneSeed: 0,
+    sceneSeedValid: false,
+    sceneSeedDraws: 0,
+    sceneSeedPrev: 0,
     ...overrides,
   };
 }
@@ -149,7 +156,7 @@ export function makeFrame(
               grounded: true,
               hurtboxState: 1,
               hitstunCounter: 0,
-              actionFrameCounter: frameNumber,
+              actionFrameCounter: Math.max(0, frameNumber),
               comboHitCount: 0,
               comboDamage: 0,
               scaleX: 1,
@@ -169,6 +176,57 @@ export function makeFrame(
     items,
     hazardFlags,
   };
+}
+
+export function makePauseFrame(
+  overrides: Partial<PauseFrame> = {},
+): PauseFrame {
+  return {
+    frame: 0,
+    pauseIndex: 0,
+    port: 0,
+    buttons: 0,
+    stickX: 0,
+    stickY: 0,
+    pausingPort: 0,
+    ...overrides,
+  };
+}
+
+export function makePausedFrame(
+  afterFrame: number,
+  pauseIndex: number,
+  pausingPort: PortIndex = 0,
+  portOverrides: Partial<Record<PortIndex, Partial<PauseFrame>>> = {},
+): PausedFrame {
+  const ports: { -readonly [K in PortIndex]?: PauseFrame } = {};
+  for (const port of [0, 1, 2, 3] as const) {
+    ports[port] = makePauseFrame({
+      frame: afterFrame,
+      pauseIndex,
+      port,
+      pausingPort,
+      ...portOverrides[port],
+    });
+  }
+  return {
+    frame: afterFrame,
+    pauseIndex,
+    pausingPort,
+    ports,
+  };
+}
+
+export function makePauseSpan(
+  afterFrame: number,
+  frameCount: number,
+  pausingPort: PortIndex = 0,
+): PauseSpan {
+  const frames: PausedFrame[] = [];
+  for (let i = 0; i < frameCount; i++) {
+    frames.push(makePausedFrame(afterFrame, i, pausingPort));
+  }
+  return { afterFrame, pausingPort, frames };
 }
 
 export function makeMatchEnd(overrides: Partial<MatchEnd> = {}): MatchEnd {
