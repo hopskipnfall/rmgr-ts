@@ -40,7 +40,10 @@ export const PLAYER_NAME_WIDTH = 32;
 /** `ReplayHeader.gameFamily` value for Smash Remix / vanilla SSB64 recordings. */
 export const SMASH_64_FAMILY = "smash64";
 
-/** Current `ReplayHeader.familyVersion` for `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5). */
+/**
+ * Highest `ReplayHeader.familyVersion` this package reads and writes for
+ * `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5).
+ */
 export const SMASH_64_FAMILY_VERSION = 4;
 
 export const EventCode = {

@@ -129,15 +129,18 @@ for the mirror-image reason `parseReplay` is — compression via
 `CompressionStream`. `replay.frames` does not need to be pre-sorted.
 
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
-write a `smash64` family file (`familyVersion` is written as `4` with
-`PauseFrame` `0x0D` declared when the replay carries v4 data — `hasPauseData: true`,
-`countdownFrames`, `pauses`, or `matchEnd.finalFrame < 0` — and as `3` without
-`0x0D` otherwise, so re-serializing a v3 file preserves v3 semantics); omit all
-three (or pass `gameFamily: ""`) to write a core-only (game-agnostic) file, in
-which case `familyVersion` is written as `0` and every frame's
-`state`/`items`/`hazardFlags` (plus `countdownFrames`/`pauses`) are ignored —
-only `input` is ever written. Passing any other `gameFamily` value, or
-mismatching `gameFamily` and `matchSettings`/`matchResult`, throws.
+write a `smash64` family file: `familyVersion` is written as `4`
+(`SMASH_64_FAMILY_VERSION`, the highest `familyVersion` this package reads and
+writes) with `PauseFrame` `0x0D` declared when the replay carries v4 data —
+`hasPauseData: true`, `countdownFrames`, `pauses`, or `matchEnd.finalFrame < 0`
+— and as `3` without `0x0D` otherwise, so re-serializing a v3 file preserves v3
+semantics. Consumers that rebuild a replay field-by-field before re-serializing
+must forward `countdownFrames`, `pauses`, and `hasPauseData` to preserve v4
+data. Omit all three (or pass `gameFamily: ""`) to write a core-only
+(game-agnostic) file, in which case `familyVersion` is written as `0` and every
+frame's `state`/`items`/`hazardFlags` (plus `countdownFrames`/`pauses`) are
+ignored — only `input` is ever written. Passing any other `gameFamily` value,
+or mismatching `gameFamily` and `matchSettings`/`matchResult`, throws.
 
 Any omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
 are zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2 (`scale = 0` means

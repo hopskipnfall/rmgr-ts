@@ -401,13 +401,34 @@ function parseRngSeed(reader: BinaryReader): {
 
 function parsePauseFrame(reader: BinaryReader): PauseFrame {
   const frame = reader.readI32();
+  if (frame < 0) {
+    throw new ReplayParseError(
+      `invalid PauseFrame frame ${frame}: expected >= 0`,
+    );
+  }
   const pauseIndex = reader.readU32();
-  const port = reader.readU8() as PortIndex;
+  const port = reader.readU8();
+  if (port > 3) {
+    throw new ReplayParseError(`invalid PauseFrame port ${port}: expected 0-3`);
+  }
   const buttons = reader.readU16();
   const stickX = reader.readI8();
   const stickY = reader.readI8();
-  const pausingPort = reader.readU8() as PortIndex;
-  return { frame, pauseIndex, port, buttons, stickX, stickY, pausingPort };
+  const pausingPort = reader.readU8();
+  if (pausingPort > 3) {
+    throw new ReplayParseError(
+      `invalid PauseFrame pausingPort ${pausingPort}: expected 0-3`,
+    );
+  }
+  return {
+    frame,
+    pauseIndex,
+    port: port as PortIndex,
+    buttons,
+    stickX,
+    stickY,
+    pausingPort: pausingPort as PortIndex,
+  };
 }
 
 interface MutableFrameEntry {
@@ -813,6 +834,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     const byIndex = pauseEventsByAfterFrame.get(afterFrame)!;
     const sortedIndices = [...byIndex.keys()].sort((a, b) => a - b);
     const pausedFrames: PausedFrame[] = [];
+    let spanPausingPort: PortIndex | undefined;
     for (const pauseIndex of sortedIndices) {
       const events = byIndex.get(pauseIndex)!;
       const ports: Partial<Record<PortIndex, PauseFrame>> = {};
@@ -822,20 +844,27 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
             `duplicate PauseFrame for frame ${afterFrame} pauseIndex ${pauseIndex} port ${ev.port}`,
           );
         }
+        if (spanPausingPort === undefined) {
+          spanPausingPort = ev.pausingPort;
+        } else if (ev.pausingPort !== spanPausingPort) {
+          throw new ReplayParseError(
+            `PauseFrame pausingPort changed within pause after frame ${afterFrame}: ` +
+              `expected ${spanPausingPort}, got ${ev.pausingPort} at pauseIndex ${pauseIndex} port ${ev.port}`,
+          );
+        }
         ports[ev.port] = ev;
       }
-      const pausingPort = events[0]!.pausingPort;
       pausedFrames.push({
         frame: afterFrame,
         pauseIndex,
-        pausingPort,
+        pausingPort: spanPausingPort!,
         ports,
       });
     }
     if (pausedFrames.length > 0) {
       pauses.push({
         afterFrame,
-        pausingPort: pausedFrames[0]!.pausingPort,
+        pausingPort: spanPausingPort!,
         frames: pausedFrames,
       });
     }

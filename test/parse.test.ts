@@ -1451,4 +1451,114 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(resaved.frames).toEqual(parsed.frames);
     expect(resaved.pauses).toEqual(parsed.pauses);
   });
+
+  it("throws ReplayParseError on out-of-range PauseFrame frame, port, pausingPort, or mid-span pausingPort change", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+
+    async function buildWithPauseEvents(
+      pauseEvents: Array<{
+        frame: number;
+        pauseIndex: number;
+        port: number;
+        pausingPort: number;
+      }>,
+    ): Promise<Uint8Array> {
+      const w = new BinaryWriter();
+      w.writeU8(EventCode.EventPayloads);
+      w.writeU8(7);
+      w.writeU8(EventCode.MatchStart);
+      w.writeU16(132);
+      w.writeU8(EventCode.InputFrame);
+      w.writeU16(9);
+      w.writeU8(EventCode.StateFrame);
+      w.writeU16(71);
+      w.writeU8(EventCode.MatchSettings);
+      w.writeU16(87);
+      w.writeU8(EventCode.PauseFrame);
+      w.writeU16(14);
+      w.writeU8(EventCode.MatchEnd);
+      w.writeU16(5);
+      w.writeU8(EventCode.MatchResult);
+      w.writeU16(4);
+
+      w.writeBytes(matchStartBytes);
+      writeRawMatchSettings87(w);
+      writeRawInputFrame(w, 0, 0);
+      writeRawStateFrame(w, 0, 0);
+      for (const ev of pauseEvents) {
+        writeRawPauseFrame(
+          w,
+          ev.frame,
+          ev.pauseIndex,
+          ev.port,
+          0,
+          0,
+          0,
+          ev.pausingPort,
+        );
+      }
+      w.writeU8(EventCode.MatchEnd);
+      w.writeI32(0);
+      w.writeU8(1);
+      w.writeU8(EventCode.MatchResult);
+      w.writeBytes(new Uint8Array(4));
+
+      return buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+        familyVersion: 4,
+      });
+    }
+
+    // Negative frame
+    const negFrameBytes = await buildWithPauseEvents([
+      { frame: -1, pauseIndex: 0, port: 0, pausingPort: 0 },
+    ]);
+    await expect(parseReplay(negFrameBytes)).rejects.toThrow(ReplayParseError);
+    await expect(parseReplay(negFrameBytes)).rejects.toThrow(
+      /invalid PauseFrame frame -1/,
+    );
+
+    // Invalid port (> 3)
+    const badPortBytes = await buildWithPauseEvents([
+      { frame: 0, pauseIndex: 0, port: 7, pausingPort: 0 },
+    ]);
+    await expect(parseReplay(badPortBytes)).rejects.toThrow(ReplayParseError);
+    await expect(parseReplay(badPortBytes)).rejects.toThrow(
+      /invalid PauseFrame port 7/,
+    );
+
+    // Invalid pausingPort (> 3)
+    const badPausingPortBytes = await buildWithPauseEvents([
+      { frame: 0, pauseIndex: 0, port: 0, pausingPort: 4 },
+    ]);
+    await expect(parseReplay(badPausingPortBytes)).rejects.toThrow(
+      ReplayParseError,
+    );
+    await expect(parseReplay(badPausingPortBytes)).rejects.toThrow(
+      /invalid PauseFrame pausingPort 4/,
+    );
+
+    // pausingPort changes within one pause span (across ports on same pauseIndex)
+    const changedSameIndexBytes = await buildWithPauseEvents([
+      { frame: 0, pauseIndex: 0, port: 0, pausingPort: 0 },
+      { frame: 0, pauseIndex: 0, port: 1, pausingPort: 2 },
+    ]);
+    await expect(parseReplay(changedSameIndexBytes)).rejects.toThrow(
+      ReplayParseError,
+    );
+    await expect(parseReplay(changedSameIndexBytes)).rejects.toThrow(
+      /pausingPort changed within pause after frame 0/,
+    );
+
+    // pausingPort changes within one pause span (across pauseIndex 0 -> 1)
+    const changedNextIndexBytes = await buildWithPauseEvents([
+      { frame: 0, pauseIndex: 0, port: 0, pausingPort: 1 },
+      { frame: 0, pauseIndex: 1, port: 0, pausingPort: 3 },
+    ]);
+    await expect(parseReplay(changedNextIndexBytes)).rejects.toThrow(
+      ReplayParseError,
+    );
+    await expect(parseReplay(changedNextIndexBytes)).rejects.toThrow(
+      /pausingPort changed within pause after frame 0/,
+    );
+  });
 });

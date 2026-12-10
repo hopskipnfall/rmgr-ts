@@ -30,6 +30,20 @@ import type {
 } from "./types.js";
 
 const PORT_ORDER: readonly PortIndex[] = [0, 1, 2, 3];
+const MAX_I32 = 0x7fff_ffff;
+const MAX_U32 = 0xffff_ffff;
+
+function isValidPort(value: number): value is PortIndex {
+  return Number.isInteger(value) && value >= 0 && value <= 3;
+}
+
+function isValidNonNegativeI32(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_I32;
+}
+
+function isValidU32(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_U32;
+}
 
 /** Core event codes/sizes - always declared. */
 const CORE_EVENT_PAYLOADS_ENTRIES: ReadonlyArray<readonly [EventCode, number]> =
@@ -252,11 +266,28 @@ function writePauseFrame(w: BinaryWriter, pf: PauseFrame): void {
 }
 
 function writePauseSpan(w: BinaryWriter, span: PauseSpan): void {
+  if (!isValidNonNegativeI32(span.afterFrame)) {
+    throw new Error(
+      `invalid PauseSpan.afterFrame (${span.afterFrame}): must be an integer in 0..${MAX_I32}`,
+    );
+  }
+  if (!isValidPort(span.pausingPort)) {
+    throw new Error(
+      `invalid PauseSpan.pausingPort (${span.pausingPort}): must be an integer 0-3`,
+    );
+  }
+
   const sortedFrames = [...span.frames].sort(
     (a, b) => a.pauseIndex - b.pauseIndex,
   );
   const seenPauseIndices = new Set<number>();
   for (const pf of sortedFrames) {
+    if (!isValidU32(pf.pauseIndex)) {
+      throw new Error(
+        `invalid PausedFrame.pauseIndex (${pf.pauseIndex}) at frame ${span.afterFrame}: ` +
+          `must be an integer in 0..${MAX_U32}`,
+      );
+    }
     if (pf.frame !== span.afterFrame) {
       throw new Error(
         `PauseSpan mismatch: PausedFrame.frame (${pf.frame}) does not match PauseSpan.afterFrame (${span.afterFrame})`,
@@ -275,6 +306,16 @@ function writePauseSpan(w: BinaryWriter, span: PauseSpan): void {
     }
     seenPauseIndices.add(pf.pauseIndex);
 
+    for (const key of Object.keys(pf.ports)) {
+      const parsedPort = Number(key);
+      if (!isValidPort(parsedPort) || String(parsedPort) !== key) {
+        throw new Error(
+          `invalid PausedFrame port key "${key}" at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex}: ` +
+            "must be an integer 0-3",
+        );
+      }
+    }
+
     for (const port of PORT_ORDER) {
       const portEvent = pf.ports[port];
       if (!portEvent) {
@@ -292,13 +333,16 @@ function writePauseSpan(w: BinaryWriter, span: PauseSpan): void {
             `PauseFrame.pauseIndex (${portEvent.pauseIndex}) does not match PausedFrame.pauseIndex (${pf.pauseIndex})`,
         );
       }
-      if (portEvent.port !== port) {
+      if (!isValidPort(portEvent.port) || portEvent.port !== port) {
         throw new Error(
           `PauseFrame mismatch at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex} port ${port}: ` +
             `PauseFrame.port (${portEvent.port}) does not match port key (${port})`,
         );
       }
-      if (portEvent.pausingPort !== span.pausingPort) {
+      if (
+        !isValidPort(portEvent.pausingPort) ||
+        portEvent.pausingPort !== span.pausingPort
+      ) {
         throw new Error(
           `PauseFrame mismatch at frame ${span.afterFrame} pauseIndex ${pf.pauseIndex} port ${port}: ` +
             `PauseFrame.pausingPort (${portEvent.pausingPort}) does not match PauseSpan.pausingPort (${span.pausingPort})`,
@@ -375,6 +419,13 @@ export async function serializeReplay(
     );
   }
 
+  for (const frame of replay.frames) {
+    if (frame.frame < 0) {
+      throw new Error(
+        `frames must only contain non-negative frame numbers (frame >= 0), got frame ${frame.frame}; pass negative countdown frames in countdownFrames`,
+      );
+    }
+  }
   if (replay.countdownFrames) {
     for (const frame of replay.countdownFrames) {
       if (frame.frame >= 0) {
@@ -384,22 +435,23 @@ export async function serializeReplay(
       }
     }
   }
+  const hasCountdown =
+    replay.countdownFrames !== undefined && replay.countdownFrames.length > 0;
+  const hasPauses = replay.pauses !== undefined && replay.pauses.length > 0;
+  const isPreGoAbort = replay.matchEnd.finalFrame < 0;
   if (
     isSmash64 &&
     replay.hasPauseData === false &&
-    replay.pauses !== undefined &&
-    replay.pauses.length > 0
+    (hasCountdown || hasPauses || isPreGoAbort)
   ) {
-    throw new Error("cannot set hasPauseData to false when pauses are present");
+    throw new Error(
+      "cannot set hasPauseData to false when v4-only data (countdownFrames, pauses, or finalFrame < 0) is present",
+    );
   }
 
   const hasV4Data =
     isSmash64 &&
-    (replay.hasPauseData === true ||
-      (replay.countdownFrames !== undefined &&
-        replay.countdownFrames.length > 0) ||
-      (replay.pauses !== undefined && replay.pauses.length > 0) ||
-      replay.matchEnd.finalFrame < 0);
+    (replay.hasPauseData === true || hasCountdown || hasPauses || isPreGoAbort);
 
   if (isSmash64 && replay.pauses) {
     const seenAfterFrames = new Set<number>();

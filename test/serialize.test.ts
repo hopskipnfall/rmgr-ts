@@ -620,7 +620,7 @@ describe("serializeReplay wire format", () => {
     expect(coreView.getUint16(0x05, true)).toBe(0);
   });
 
-  it("rejects countdownFrames entries with frame >= 0", async () => {
+  it("rejects countdownFrames entries with frame >= 0 and frames entries with frame < 0", async () => {
     await expect(
       serializeReplay(
         makeReplay({
@@ -638,6 +638,16 @@ describe("serializeReplay wire format", () => {
         }),
       ),
     ).rejects.toThrow(/got frame 5/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          frames: [makeFrame(-1), makeFrame(0)],
+        }),
+      ),
+    ).rejects.toThrow(
+      /frames must only contain non-negative frame numbers.*countdownFrames/,
+    );
   });
 
   it("rejects inconsistent PauseSpan / PausedFrame / PauseFrame fields and duplicate pause spans", async () => {
@@ -765,7 +775,7 @@ describe("serializeReplay wire format", () => {
       ),
     ).rejects.toThrow(/duplicate PauseSpan for afterFrame 0/);
 
-    // Contradictory hasPauseData: false with pauses present
+    // Contradictory hasPauseData: false with pauses, countdownFrames, or finalFrame < 0
     await expect(
       serializeReplay(
         makeReplay({
@@ -774,6 +784,136 @@ describe("serializeReplay wire format", () => {
         }),
       ),
     ).rejects.toThrow(/hasPauseData to false/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          hasPauseData: false,
+          countdownFrames: [makeFrame(-1)],
+        }),
+      ),
+    ).rejects.toThrow(/hasPauseData to false/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          hasPauseData: false,
+          frames: [],
+          matchEnd: { finalFrame: -1, endReason: "aborted" },
+        }),
+      ),
+    ).rejects.toThrow(/hasPauseData to false/);
+  });
+
+  it("range-checks PauseSpan.afterFrame, PausedFrame.pauseIndex, port, and pausingPort", async () => {
+    // Negative or non-integer afterFrame
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [makePauseSpan(-1, 1, 0)],
+        }),
+      ),
+    ).rejects.toThrow(/invalid PauseSpan\.afterFrame \(-1\)/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [makePauseSpan(1.5, 1, 0)],
+        }),
+      ),
+    ).rejects.toThrow(/invalid PauseSpan\.afterFrame \(1\.5\)/);
+
+    // Out-of-range pausingPort
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [makePauseSpan(0, 1, 4 as never)],
+        }),
+      ),
+    ).rejects.toThrow(/invalid PauseSpan\.pausingPort \(4\)/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [makePauseSpan(0, 1, -1 as never)],
+        }),
+      ),
+    ).rejects.toThrow(/invalid PauseSpan\.pausingPort \(-1\)/);
+
+    // Out-of-range or non-integer pauseIndex
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, -1, 0)],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/invalid PausedFrame\.pauseIndex \(-1\)/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, 0x1_0000_0000, 0)],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/invalid PausedFrame\.pauseIndex/);
+
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [makePausedFrame(0, 0.5, 0)],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/invalid PausedFrame\.pauseIndex \(0\.5\)/);
+
+    // Invalid port key (e.g. port 7) must throw rather than being silently dropped
+    await expect(
+      serializeReplay(
+        makeReplay({
+          pauses: [
+            {
+              afterFrame: 0,
+              pausingPort: 0,
+              frames: [
+                {
+                  frame: 0,
+                  pauseIndex: 0,
+                  pausingPort: 0,
+                  ports: {
+                    7: {
+                      frame: 0,
+                      pauseIndex: 0,
+                      port: 7,
+                      buttons: 0,
+                      stickX: 0,
+                      stickY: 0,
+                      pausingPort: 0,
+                    },
+                  } as never,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/invalid PausedFrame port key "7"/);
   });
 
   it("rejects an unsupported gameFamily rather than writing smash64 payloads under it", async () => {
