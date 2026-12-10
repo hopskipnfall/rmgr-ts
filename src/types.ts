@@ -37,6 +37,74 @@ export interface MatchStart {
 }
 
 /**
+ * Core event (`0x0A`). The emulator settings resolved by the core for the
+ * recorded session (`docs/RMGR_SPEC.md` §4.4). Written immediately after
+ * `MatchStart` by current writers; absent (`null` on `Replay`) in older v6
+ * files that predate this event.
+ */
+export interface SessionSettings {
+  /** Effective CP0 `Count` cycles per emulated instruction (`CountPerOp`). */
+  readonly countPerOp: number;
+  /** Effective `CountPerOpDenomPot` overclock exponent (`0`–`31`). */
+  readonly countPerOpDenomPot: number;
+  /** Effective SI DMA duration (signed 32-bit). */
+  readonly siDmaDuration: number;
+  /** `true` if the 4MB Expansion Pak (8MB RDRAM) was installed. */
+  readonly expansionPak: boolean;
+  /**
+   * ROM save type as numbered by mupen64plus-core: `0` EEPROM 4Kbit,
+   * `1` EEPROM 16Kbit, `2` SRAM, `3` FlashRAM, `4` Controller Pak, `5` none.
+   */
+  readonly saveType: number;
+  /** `true` if the core added random `0`–`63` cycle PI/SI interrupt jitter. */
+  readonly randomizeInterrupt: boolean;
+  /**
+   * Provenance of the cartridge's save memory (`SaveSource` in `constants.ts`:
+   * `0` own, `1` blank, `2` session-supplied, `3` emulator state). Present on
+   * 16-byte payloads (`docs/RMGR_SPEC.md` §4.4); omitted on older 15-byte
+   * payloads.
+   */
+  readonly saveSource?: number;
+}
+
+/**
+ * Core event (`0x0B`). One GameShark cheat code in effect from `frame` onward
+ * (`docs/RMGR_SPEC.md` §4.5).
+ */
+export interface CheatCode {
+  /** First frame (same counter as `InputFrame.frame`) this code applies from; `0` at match start. */
+  readonly frame: number;
+  /**
+   * Groups the codes belonging to one cheat (`0, 1, ...` in application order).
+   * `0xFFFF` (`CHEAT_INDEX_NONE`) with zero `address`/`value` marks "no cheats
+   * from this frame on".
+   */
+  readonly cheatIndex: number;
+  /** Code address word as handed to the core (GameShark code type in top byte). */
+  readonly address: number;
+  /** Code value word as handed to the core (any cheat option already combined in). */
+  readonly value: number;
+}
+
+/**
+ * Reassembled `SaveData` (`0x0E`) group for a single `(frame, kind)` pair
+ * (`docs/RMGR_SPEC.md` §4.6). Replaces that save kind's contents completely
+ * from `frame` onward.
+ */
+export interface SaveDataGroup {
+  /** First frame these save contents apply from; `0` for the save at match start. */
+  readonly frame: number;
+  /** Save memory kind (`SaveDataKind` in `constants.ts`: `0`–`6`). */
+  readonly kind: number;
+  /**
+   * Reassembled save bytes in cartridge byte order (`data[i]` is the byte at
+   * save address `i` as the N64 sees it). Empty (`byteLength === 0`) when the
+   * group declared `totalSize === 0` ("no contents from `frame` on").
+   */
+  readonly data: Uint8Array;
+}
+
+/**
  * `smash64` game-family extension event. Present only when
  * `ReplayHeader.gameFamily === "smash64"`. Written exactly once,
  * immediately after `MatchStart`.
@@ -128,6 +196,21 @@ export interface MatchSettings {
    * `smash64` family v3.
    */
   readonly sceneSeedPrev?: number;
+  /**
+   * Smash Remix `Global.frame_counter` (`0x8003CB30`, `u32`), read at the
+   * exact `0x16` VS battle screen switch alongside `sceneSeed`. `0` when no
+   * switch was observed or on non-Remix builds (vanilla NA/JP, 19XXTE).
+   * Present from `smash64` family v5 (`docs/RMGR_SPEC.md` §5.1).
+   */
+  readonly sceneFrameCounter?: number;
+  /**
+   * Per-item enabled bitmask (`u64`), read at file open. Low 32 bits
+   * (`itemToggles & 0xffffffffn`) are `(*gSCManagerBattleState) + 0x0C` on all
+   * `smash64` builds; high 32 bits (`itemToggles >> 32n`) are Smash Remix
+   * `Item.EXTENDED_ENABLED_BITMASK` (`0x8044571C`, `0` on non-Remix builds).
+   * Present from `smash64` family v5 (`docs/RMGR_SPEC.md` §5.1).
+   */
+  readonly itemToggles?: bigint;
 }
 
 /**
@@ -240,7 +323,14 @@ export interface StateFrame {
    * invincibility isn't recorded.
    */
   readonly hurtboxState: number;
-  /** Non-zero while in hitstun. */
+  /**
+   * Remaining hitstun frames (`FTStruct+0xB1A`). From `smash64` `familyVersion`
+   * 5, masked to `0` on all builds unless the fighter is in hitstun
+   * (`(FTStruct+0x18C & 1) != 0` or raw 32-bit `FTStruct+0x7EC != 0`). In
+   * `familyVersion` <= 4, `+0xB1A` was read unconditionally and can hold
+   * aliased `status_vars` bits (including stale `GObj*` heap-pointer low
+   * halfwords) outside hitstun (`docs/RMGR_SPEC.md` §5.2).
+   */
   readonly hitstunCounter: number;
   /** Frame counter of the current action state, resets when it changes. */
   readonly actionFrameCounter: number;
@@ -265,11 +355,15 @@ export interface StateFrame {
   readonly scaleX?: number;
   readonly scaleY?: number;
   /**
-   * Per-character hidden state (`docs/RMGR_SPEC.md` §5.2) - always present in
-   * format v6 (`smash64` family v1+); absent only for legacy v5 schema-1 files.
+   * Per-character hidden state (`FTStruct+0xADC`, first 32-bit word of
+   * `fp->passive_vars`; `docs/RMGR_SPEC.md` §5.2) - always present in format
+   * v6 (`smash64` family v1+); absent only for legacy v5 schema-1 files.
    * Samus: stored Charge Shot level 0-7. DK: stored Giant Punch charge 0-10.
-   * Kirby: copied fighter's character ID, `8` (Kirby) = none. Not meaningful
-   * for other characters.
+   * Kirby: copied fighter's character ID, `8` (Kirby) = none. For some other
+   * characters/items (notably Link/Young Link's active boomerang, King Dedede's
+   * minion, and any fighter's Flashbang), this word aliases a `GObj*` heap
+   * pointer whose RDRAM address can differ across identical runs; ignore for
+   * characters other than Samus, Donkey Kong, and Kirby.
    */
   readonly characterSpecific?: number;
   /** Shield health - always present in format v6 (`smash64` family v1+); absent only for legacy v5 schema-1 files. */
@@ -415,6 +509,110 @@ export interface PauseSpan {
   readonly frames: readonly PausedFrame[];
 }
 
+/**
+ * Reassembled `RemixSettings` (`0x0F`, added in `smash64` `familyVersion` 5;
+ * `docs/RMGR_SPEC.md` §5.8). Captures Smash Remix's five saved `Toggles.asm`
+ * lists (`kind 0`), the 19 VS character-select debug menu per-port overrides
+ * (`kind 1`), and 22 scalar Remix mode/match globals (`kind 2`).
+ */
+export interface RemixSettingsData {
+  /**
+   * Five saved `Toggles.asm` lists (`kind 0`, 531 `u32` elements on
+   * `SmashRemix2.0.1`). `null` when `kind 0` is missing, malformed, or was
+   * written with `totalCount === 0` (meaning unknown, not an empty list).
+   */
+  readonly toggles: readonly number[] | null;
+  /** `captureSource` of `kind 0` (`0` screen switch, `1` file-open fallback), or `null` when missing/malformed. */
+  readonly togglesCaptureSource: number | null;
+  /**
+   * VS character-select debug menu per-port overrides (`kind 1`, 76 `u32`
+   * elements in item-major order `item * 4 + port`). `null` when missing or
+   * malformed.
+   */
+  readonly cssDebugMenu: readonly number[] | null;
+  /** `captureSource` of `kind 1`, or `null` when missing/malformed. */
+  readonly cssDebugMenuCaptureSource: number | null;
+  /**
+   * Scalar Remix mode and match globals (`kind 2`, 22 `u32` elements; index 0
+   * is `sramRevision`). `null` when missing or malformed.
+   */
+  readonly modeGlobals: readonly number[] | null;
+  /** `captureSource` of `kind 2`, or `null` when missing/malformed. */
+  readonly modeGlobalsCaptureSource: number | null;
+  /** Known `RemixSettings` kinds (`0`, `1`, `2`) whose chunk groups failed validation, sorted ascending. */
+  readonly malformedKinds: readonly number[];
+}
+
+/** Per-port `[P1, P2, P3, P4]` tuple used by `RemixCssDebugMenu` and `RemixModeGlobals`. */
+export type PortValues = readonly [number, number, number, number];
+
+/**
+ * Typed view over `RemixSettings` `kind 1` (the 19 fixed, append-only VS
+ * character-select debug menu per-port override arrays; `docs/RMGR_SPEC.md` §5.8).
+ */
+export interface RemixCssDebugMenu {
+  readonly shield: PortValues;
+  readonly playerTag: PortValues;
+  readonly visibility: PortValues;
+  readonly skeleton: PortValues;
+  readonly modelDisplay: PortValues;
+  readonly inputDisplay: PortValues;
+  readonly size: PortValues;
+  readonly stockMode: PortValues;
+  readonly knockback: PortValues;
+  readonly inputDelay: PortValues;
+  readonly handicap: PortValues;
+  readonly startWith: PortValues;
+  readonly tauntItem: PortValues;
+  readonly tauntButton: PortValues;
+  readonly kirbyHat: PortValues;
+  readonly dpadFunctions: PortValues;
+  readonly dpadControl: PortValues;
+  readonly damage: PortValues;
+  readonly poisonDmg: PortValues;
+}
+
+/**
+ * Typed view over `RemixSettings` `kind 2` (the 22 fixed, append-only scalar
+ * Remix mode and match globals; `docs/RMGR_SPEC.md` §5.8).
+ */
+export interface RemixModeGlobals {
+  /** `SRAM.REVISION` ROM constant (`0x00F7` on `SmashRemix2.0.1`). Verify only; never write back. */
+  readonly sramRevision: number;
+  /** `VsRemixMenu.vs_mode_flag` (`0` Default, `1` 12CB, `2` Tag Team, `3` KOTH, `4` Smashketball, `5` Tug of War). */
+  readonly vsModeFlag: number;
+  /** `TwelveCharBattle.twelve_cb_flag`. */
+  readonly twelveCbFlag: number;
+  /** `KingOfTheHill.time` (seconds, default `30`). */
+  readonly kothTime: number;
+  /** `KingOfTheHill.teams`. */
+  readonly kothTeams: number;
+  /** Raw `Stamina.TOTAL_HP` (`HP - 1`, 0-based; default `199` = `200` HP). */
+  readonly staminaTotalHp: number;
+  /** Human-readable Stamina HP (`staminaTotalHp + 1`). */
+  readonly staminaHp: number;
+  /** `StockMode.stock_count_table[0..3]` (`0xFF` = default). */
+  readonly stockModeStockCount: PortValues;
+  /** `StockMode.previous_stock_count_table[0..3]` (`0xFF` = default). */
+  readonly stockModePreviousStockCount: PortValues;
+  /** `TagTeam.stocks` (default `3`). */
+  readonly tagTeamStocks: number;
+  /** `Smashketball.type` (`0` Basketball, `1` Soccer). */
+  readonly smashketballType: number;
+  /** `Smashketball.spawn_golden`. */
+  readonly smashketballSpawnGolden: number;
+  /** `Smashketball.winning_score` (default `10`). */
+  readonly smashketballWinningScore: number;
+  /** `TugOfWar.stocks` (default `3`). */
+  readonly tugOfWarStocks: number;
+  /** `TugOfWar.teams`. */
+  readonly tugOfWarTeams: number;
+  /** `TugOfWar.is_1v1`. */
+  readonly tugOfWarIs1v1: number;
+  /** `GameEnd.is_salty_runback`. */
+  readonly isSaltyRunback: number;
+}
+
 /** Core event. Written exactly once, as the last event in the stream. */
 export interface MatchEnd {
   /**
@@ -442,7 +640,7 @@ export interface ReplayHeader {
    */
   readonly version: number;
   /**
-   * Version of the `gameFamily` extension spec this file follows (`4` for the
+   * Version of the `gameFamily` extension spec this file follows (`5` for the
    * `smash64` events in `docs/RMGR_SPEC.md` §5; `0` when `gameFamily` is `""`).
    * Always `0` when reading a legacy v5 file, whose header predates this field.
    */
@@ -479,13 +677,55 @@ export interface ReplayHeader {
 export interface Replay {
   readonly header: ReplayHeader;
   readonly matchStart: MatchStart;
+  /**
+   * Emulator session settings (`0x0A`, `docs/RMGR_SPEC.md` §4.4), or `null`
+   * when absent (files predating `SessionSettings`). Always populated by
+   * `parseReplay`.
+   */
+  readonly sessionSettings?: SessionSettings | null;
+  /**
+   * Applied GameShark cheat codes (`0x0B`, `docs/RMGR_SPEC.md` §4.5) in stream
+   * order. Check `hasCheatCodeData` to distinguish "no cheats" from "cheats
+   * unknown". Always populated by `parseReplay`.
+   */
+  readonly cheatCodes?: readonly CheatCode[];
+  /**
+   * `true` when `EventPayloads` declared `CheatCode` (`0x0B`), meaning
+   * `cheatCodes` is authoritative (`[]` means no cheats were applied). Always
+   * populated by `parseReplay`.
+   */
+  readonly hasCheatCodeData?: boolean;
+  /**
+   * Reassembled `SaveData` (`0x0E`, `docs/RMGR_SPEC.md` §4.6) groups for valid
+   * known save kinds (`0`–`6`). Check `hasSaveDataEvent` to distinguish
+   * "declared" from "predates SaveData". Always populated by `parseReplay`.
+   */
+  readonly saveData?: readonly SaveDataGroup[];
+  /**
+   * `true` when `EventPayloads` declared `SaveData` (`0x0E`). Always populated
+   * by `parseReplay`.
+   */
+  readonly hasSaveDataEvent?: boolean;
   /** `null` when `header.gameFamily` is `""` or not `"smash64"` (core-only / unrecognized game family). */
   readonly matchSettings: MatchSettings | null;
+  /**
+   * Reassembled Smash Remix settings (`0x0F`, `smash64` `familyVersion` >= 5;
+   * `docs/RMGR_SPEC.md` §5.8), or `null` when no known `RemixSettings` events
+   * appeared (e.g. non-Remix builds or `familyVersion` <= 4). Always populated
+   * by `parseReplay`.
+   */
+  readonly remixSettings?: RemixSettingsData | null;
+  /**
+   * `true` when the file is a `smash64` recording whose `EventPayloads`
+   * declared `RemixSettings` (`0x0F`, added in `familyVersion` 5). Always
+   * populated by `parseReplay`.
+   */
+  readonly hasRemixSettingsEvent?: boolean;
   /**
    * Ongoing match frames (`frame >= 0`), sorted ascending by `frame`.
    * Excludes negative pre-match countdown frames (`countdownFrames`) and
    * paused frames (`pauses`) so `frames.length` and frame-indexed analysis
-   * stay identical across `familyVersion` <= 3 and 4.
+   * stay identical across `familyVersion` <= 3 and 4+.
    */
   readonly frames: readonly Frame[];
   /**
@@ -524,10 +764,16 @@ export interface Replay {
  * The subset of `Replay` needed to serialize a v6 file. `serializeReplay`
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
- * `matchSettings`/`matchResult`) to write a `smash64`-family file (`familyVersion`
- * 4 when v4 data such as `hasPauseData: true`, `countdownFrames`, `pauses`, or
- * a pre-GO abort `finalFrame < 0` is present; otherwise `familyVersion` 3 so
- * re-saving a v3 replay preserves v3 semantics); omit all three (or pass
+ * `matchSettings`/`matchResult`) to write a `smash64`-family file:
+ * - `familyVersion` 5 when v5 data (`hasRemixSettingsEvent: true`,
+ *   `remixSettings` non-null, `matchSettings.sceneFrameCounter !== undefined`,
+ *   or `matchSettings.itemToggles !== undefined`) is present;
+ * - `familyVersion` 4 when no v5 data is present but v4 data
+ *   (`hasPauseData: true`, `countdownFrames`, `pauses`, or `finalFrame < 0`)
+ *   is present;
+ * - `familyVersion` 3 otherwise so re-saving a v3 replay preserves v3
+ *   semantics.
+ * Omit `gameFamily`, `matchSettings`, and `matchResult` (or pass
  * `gameFamily: ""`) for a core-only file.
  */
 export interface SerializableReplay {
@@ -540,7 +786,36 @@ export interface SerializableReplay {
   /** See `ReplayHeader.recordedAtEpochMillis`. */
   readonly recordedAtEpochMillis: number;
   readonly matchStart: MatchStart;
+  /** Optional core `SessionSettings` (`0x0A`) event. Written immediately after `MatchStart` when non-null. */
+  readonly sessionSettings?: SessionSettings | null;
+  /** Optional core `CheatCode` (`0x0B`) events. Written after `SessionSettings` in array order. */
+  readonly cheatCodes?: readonly CheatCode[];
+  /**
+   * Forward `replay.hasCheatCodeData` when re-serializing. When `true` (or
+   * when `cheatCodes` is non-empty), `EventPayloads` declares `0x0B`.
+   */
+  readonly hasCheatCodeData?: boolean;
+  /** Optional core `SaveData` (`0x0E`) groups. Chunked and written after `CheatCode` events. */
+  readonly saveData?: readonly SaveDataGroup[];
+  /**
+   * Forward `replay.hasSaveDataEvent` when re-serializing. When `true` (or
+   * when `saveData` is non-empty), `EventPayloads` declares `0x0E`.
+   */
+  readonly hasSaveDataEvent?: boolean;
   readonly matchSettings?: MatchSettings | null;
+  /**
+   * Optional `smash64` `RemixSettings` (`0x0F`, `familyVersion` 5) tables.
+   * Written directly after `MatchSettings` in kind order `0`, `1`, `2`.
+   * Ignored for core-only files.
+   */
+  readonly remixSettings?: RemixSettingsData | null;
+  /**
+   * Forward `replay.hasRemixSettingsEvent` when re-serializing. When `true`
+   * (or when `remixSettings` is non-null or `matchSettings` carries
+   * `sceneFrameCounter`/`itemToggles`), `serializeReplay` writes
+   * `familyVersion` 5, declares `0x0F`, and writes the 99-byte `MatchSettings`.
+   */
+  readonly hasRemixSettingsEvent?: boolean;
   /** Ongoing frames (`frame >= 0`). Does not need to be pre-sorted. */
   readonly frames: readonly Frame[];
   /**

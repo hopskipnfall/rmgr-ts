@@ -44,7 +44,7 @@ export const SMASH_64_FAMILY = "smash64";
  * Highest `ReplayHeader.familyVersion` this package reads and writes for
  * `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5).
  */
-export const SMASH_64_FAMILY_VERSION = 4;
+export const SMASH_64_FAMILY_VERSION = 5;
 
 export const EventCode = {
   EventPayloads: 0x01,
@@ -64,20 +64,28 @@ export const EventCode = {
   MatchSettings: 0x08,
   /** `smash64` family extension only. */
   MatchResult: 0x09,
+  /** Core - emulator session settings (`docs/RMGR_SPEC.md` §4.4). */
+  SessionSettings: 0x0a,
+  /** Core - applied GameShark cheat codes (`docs/RMGR_SPEC.md` §4.5). */
+  CheatCode: 0x0b,
   /** `smash64` family extension only (added in `familyVersion` 3). */
   RngSeed: 0x0c,
   /** `smash64` family extension only (added in `familyVersion` 4). */
   PauseFrame: 0x0d,
+  /** Core - cartridge/Controller Pak save memory chunks (`docs/RMGR_SPEC.md` §4.6). */
+  SaveData: 0x0e,
+  /** `smash64` family extension only (added in `familyVersion` 5; `docs/RMGR_SPEC.md` §5.8). */
+  RemixSettings: 0x0f,
 } as const;
 
 export type EventCode = (typeof EventCode)[keyof typeof EventCode];
 
 /**
  * The payload size (bytes, excluding the 1-byte command code) this package
- * writes for each event type in format v6 (`smash64` family version 4), and
- * what it expects a v6 file's `EventPayloads` event to declare. Declared here
- * once so the reader, writer, and their tests can't drift out of sync with
- * each other.
+ * writes for each event type in format v6 (`smash64` family version 5), and
+ * what it expects a current v6 file's `EventPayloads` event to declare.
+ * Declared here once so the reader, writer, and their tests can't drift out
+ * of sync with each other.
  */
 export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
   [EventCode.EventPayloads]: NaN, // self-describing; never looked up
@@ -87,10 +95,14 @@ export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
   [EventCode.MatchEnd]: 5,
   [EventCode.ItemUpdate]: 33,
   [EventCode.StageHazardUpdate]: 5,
-  [EventCode.MatchSettings]: 87,
+  [EventCode.MatchSettings]: 99,
   [EventCode.MatchResult]: 4,
+  [EventCode.SessionSettings]: 16,
+  [EventCode.CheatCode]: 14,
   [EventCode.RngSeed]: 8,
   [EventCode.PauseFrame]: 14,
+  [EventCode.SaveData]: 272,
+  [EventCode.RemixSettings]: 268,
 };
 
 /**
@@ -130,10 +142,156 @@ export const MATCH_SETTINGS_SIZE_FAMILY_V1 = 75;
 export const MATCH_SETTINGS_SIZE_FAMILY_V2 = 76;
 
 /**
- * `MatchSettings`'s payload size in `smash64` family v3 and v4, ending after
+ * `MatchSettings`'s payload size in `smash64` family v3, ending after
  * `sceneSeedPrev`.
  */
 export const MATCH_SETTINGS_SIZE_FAMILY_V3 = 87;
+
+/**
+ * `MatchSettings`'s payload size in `smash64` family v4, identical to v3
+ * (ending after `sceneSeedPrev`).
+ */
+export const MATCH_SETTINGS_SIZE_FAMILY_V4 = 87;
+
+/**
+ * Intermediate `MatchSettings` payload size in `smash64` family v5, ending
+ * after `sceneFrameCounter` (before `itemToggles`).
+ */
+export const MATCH_SETTINGS_SIZE_FAMILY_V5_SCENE_FC = 91;
+
+/**
+ * `MatchSettings`'s full payload size in `smash64` family v5, ending after
+ * `itemToggles`.
+ */
+export const MATCH_SETTINGS_SIZE_FAMILY_V5 = 99;
+
+/** `SessionSettings` payload size without `saveSource` (15 bytes). */
+export const SESSION_SETTINGS_SIZE_V1 = 15;
+
+/** `SessionSettings` payload size including `saveSource` (16 bytes). */
+export const SESSION_SETTINGS_SIZE_V2 = 16;
+
+/** `CheatCode.cheatIndex` sentinel meaning "no cheats from this frame on" (§4.5). */
+export const CHEAT_INDEX_NONE = 0xffff;
+
+/** Byte capacity of one `SaveData` chunk's `data` array (`docs/RMGR_SPEC.md` §4.6). */
+export const SAVE_DATA_CHUNK_BYTES = 256;
+
+/** Number of `u32` elements in one `RemixSettings` chunk (`docs/RMGR_SPEC.md` §5.8). */
+export const REMIX_SETTINGS_CHUNK_ELEMENTS = 64;
+
+/** `SessionSettings.saveSource` provenance values (`docs/RMGR_SPEC.md` §4.4). */
+export const SaveSource = {
+  /** This player's own save files. */
+  Own: 0,
+  /** A blank save (or a ROM with no save, `saveType === 5`). */
+  Blank: 1,
+  /** A save supplied by the session (e.g. rollback host save). */
+  SessionSupplied: 2,
+  /** An emulator state that replaced save memory (late join / savestate). */
+  EmulatorState: 3,
+} as const;
+
+export type SaveSource = (typeof SaveSource)[keyof typeof SaveSource];
+
+/** `SaveData` memory kind identifiers (`docs/RMGR_SPEC.md` §4.6). */
+export const SaveDataKind = {
+  Eeprom: 0,
+  Sram: 1,
+  FlashRam: 2,
+  ControllerPak1: 3,
+  ControllerPak2: 4,
+  ControllerPak3: 5,
+  ControllerPak4: 6,
+} as const;
+
+export type SaveDataKind = (typeof SaveDataKind)[keyof typeof SaveDataKind];
+
+/** `RemixSettings` table kind identifiers (`docs/RMGR_SPEC.md` §5.8). */
+export const RemixSettingsKind = {
+  /** Five saved `Toggles.asm` lists (`block_head_table[0..4]`). */
+  Toggles: 0,
+  /** VS character-select debug menu per-port `u32[4]` override arrays. */
+  CssDebugMenu: 1,
+  /** Scalar Remix mode and match globals (index 0 = `sramRevision`). */
+  ModeGlobals: 2,
+} as const;
+
+export type RemixSettingsKind =
+  (typeof RemixSettingsKind)[keyof typeof RemixSettingsKind];
+
+/** `RemixSettings.captureSource` values (`docs/RMGR_SPEC.md` §5.8). */
+export const RemixSettingsCaptureSource = {
+  /** Captured at the exact `0x16` VS battle screen switch. */
+  SceneSwitch: 0,
+  /** Fallback read from live memory at file open (no `0x16` switch seen). */
+  FileOpenFallback: 1,
+} as const;
+
+export type RemixSettingsCaptureSource =
+  (typeof RemixSettingsCaptureSource)[keyof typeof RemixSettingsCaptureSource];
+
+/**
+ * Fixed append-only item indices for `RemixSettings` `kind 1` (VS
+ * character-select debug menu per-port overrides, item-major `item * 4 + port`,
+ * `docs/RMGR_SPEC.md` §5.8).
+ */
+export const RemixCssDebugMenuItem = {
+  Shield: 0,
+  PlayerTag: 1,
+  Visibility: 2,
+  Skeleton: 3,
+  ModelDisplay: 4,
+  InputDisplay: 5,
+  Size: 6,
+  StockMode: 7,
+  Knockback: 8,
+  InputDelay: 9,
+  Handicap: 10,
+  StartWith: 11,
+  TauntItem: 12,
+  TauntButton: 13,
+  KirbyHat: 14,
+  DpadFunctions: 15,
+  DpadControl: 16,
+  Damage: 17,
+  PoisonDmg: 18,
+} as const;
+
+export type RemixCssDebugMenuItem =
+  (typeof RemixCssDebugMenuItem)[keyof typeof RemixCssDebugMenuItem];
+
+/**
+ * Fixed append-only indices for `RemixSettings` `kind 2` (scalar Remix mode
+ * and match globals, `docs/RMGR_SPEC.md` §5.8).
+ */
+export const RemixModeGlobalIndex = {
+  SramRevision: 0,
+  VsModeFlag: 1,
+  TwelveCbFlag: 2,
+  KothTime: 3,
+  KothTeams: 4,
+  StaminaTotalHp: 5,
+  StockModeStockCountP1: 6,
+  StockModeStockCountP2: 7,
+  StockModeStockCountP3: 8,
+  StockModeStockCountP4: 9,
+  StockModePreviousStockCountP1: 10,
+  StockModePreviousStockCountP2: 11,
+  StockModePreviousStockCountP3: 12,
+  StockModePreviousStockCountP4: 13,
+  TagTeamStocks: 14,
+  SmashketballType: 15,
+  SmashketballSpawnGolden: 16,
+  SmashketballWinningScore: 17,
+  TugOfWarStocks: 18,
+  TugOfWarTeams: 19,
+  TugOfWarIs1v1: 20,
+  IsSaltyRunback: 21,
+} as const;
+
+export type RemixModeGlobalIndex =
+  (typeof RemixModeGlobalIndex)[keyof typeof RemixModeGlobalIndex];
 /** Controller button bits for `InputFrame.buttons`. */
 export const ButtonBit = {
   A: 0x8000,

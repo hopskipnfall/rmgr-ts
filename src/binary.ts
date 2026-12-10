@@ -98,6 +98,14 @@ export class BinaryReader {
     return Number(value);
   }
 
+  /** Reads an unsigned 64-bit little-endian integer as an exact `bigint`. */
+  readBigU64(): bigint {
+    this.require(8);
+    const value = this.view.getBigUint64(this.offset, true);
+    this.offset += 8;
+    return value;
+  }
+
   readBytes(count: number): Uint8Array {
     this.require(count);
     const value = this.bytes.subarray(this.offset, this.offset + count);
@@ -193,6 +201,13 @@ export class BinaryWriter {
   writeU64(value: number): void {
     const chunk = new Uint8Array(8);
     new DataView(chunk.buffer).setBigUint64(0, BigInt(Math.trunc(value)), true);
+    this.push(chunk);
+  }
+
+  /** Writes an unsigned 64-bit little-endian integer from a `bigint`. */
+  writeBigU64(value: bigint): void {
+    const chunk = new Uint8Array(8);
+    new DataView(chunk.buffer).setBigUint64(0, value, true);
     this.push(chunk);
   }
 

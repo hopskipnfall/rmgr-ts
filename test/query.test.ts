@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+  RemixCssDebugMenuItem,
+  RemixModeGlobalIndex,
+  SaveDataKind,
+} from "../src/constants.js";
 import { parseReplay } from "../src/parse.js";
 import {
   getAllFrames,
@@ -7,10 +12,25 @@ import {
   getPauseFrames,
   getPortColor,
   getPortTimeline,
+  getSaveData,
   getSeatedPorts,
 } from "../src/query.js";
+import {
+  REMIX_2_0_1_SRAM_REVISION,
+  REMIX_2_0_1_TOGGLE_COUNT,
+  REMIX_2_0_1_TOGGLE_INDEX,
+  getRemix201Toggle,
+  getRemixCssDebugMenuValue,
+  parseRemixCssDebugMenu,
+  parseRemixModeGlobals,
+} from "../src/remixSettings.js";
 import { serializeReplay } from "../src/serialize.js";
-import type { MatchSettings, Replay, SlotType } from "../src/types.js";
+import type {
+  MatchSettings,
+  RemixSettingsData,
+  Replay,
+  SlotType,
+} from "../src/types.js";
 import {
   makeFrame,
   makeMatchEnd,
@@ -190,5 +210,178 @@ describe("getPortColor", () => {
       2,
       4,
     ]);
+  });
+});
+
+describe("getSaveData", () => {
+  it("selects the latest group with frame <= target (default 0) or earliest overall", async () => {
+    const sramInit = new Uint8Array([1, 2, 3, 4]);
+    const sramMid = new Uint8Array([9, 8, 7, 6]);
+    const eepromLater = new Uint8Array([0xaa, 0xbb]);
+    const flashEmpty = new Uint8Array(0);
+
+    const replay = await parseReplay(
+      await serializeReplay(
+        makeReplay({
+          saveData: [
+            { frame: -10, kind: SaveDataKind.Sram, data: new Uint8Array([0]) },
+            { frame: 0, kind: SaveDataKind.Sram, data: sramInit },
+            { frame: 50, kind: SaveDataKind.Sram, data: sramMid },
+            { frame: 20, kind: SaveDataKind.Eeprom, data: eepromLater },
+            { frame: 0, kind: SaveDataKind.FlashRam, data: flashEmpty },
+          ],
+        }),
+      ),
+    );
+
+    // Default frame=0 picks frame 0 over frame -10 and frame 50
+    expect(getSaveData(replay, SaveDataKind.Sram)).toEqual(sramInit);
+    // Mid-match frame 60 picks frame 50
+    expect(getSaveData(replay, SaveDataKind.Sram, 60)).toEqual(sramMid);
+    // Negative frame -10 picks frame -10
+    expect(getSaveData(replay, SaveDataKind.Sram, -10)).toEqual(
+      new Uint8Array([0]),
+    );
+    // When all groups have frame > 0, default frame=0 falls back to earliest overall
+    expect(getSaveData(replay, SaveDataKind.Eeprom)).toEqual(eepromLater);
+    // Empty save (totalSize == 0) returns empty Uint8Array (not undefined)
+    expect(getSaveData(replay, SaveDataKind.FlashRam)).toEqual(flashEmpty);
+    // Absent kind returns undefined
+    expect(getSaveData(replay, SaveDataKind.ControllerPak1)).toBeUndefined();
+  });
+});
+
+describe("RemixSettings typed accessors", () => {
+  const makeFullRemixSettings = (): RemixSettingsData => {
+    const toggles = new Array<number>(REMIX_2_0_1_TOGGLE_COUNT).fill(0);
+    toggles[REMIX_2_0_1_TOGGLE_INDEX.holdToPause] = 1;
+    toggles[REMIX_2_0_1_TOGGLE_INDEX.hitstun] = 1;
+    toggles[REMIX_2_0_1_TOGGLE_INDEX.stopwatchItem] = 4;
+    toggles[REMIX_2_0_1_TOGGLE_INDEX.playMusic] = 1;
+    toggles[REMIX_2_0_1_TOGGLE_INDEX.stageSelectLayout] = 1;
+    toggles[REMIX_2_0_1_TOGGLE_INDEX.mew] = 1;
+
+    const cssDebugMenu = new Array<number>(19 * 4).fill(0);
+    cssDebugMenu[RemixCssDebugMenuItem.Shield * 4 + 0] = 7;
+    cssDebugMenu[RemixCssDebugMenuItem.Size * 4 + 1] = 2;
+    cssDebugMenu[RemixCssDebugMenuItem.Damage * 4 + 2] = 999;
+    cssDebugMenu[RemixCssDebugMenuItem.PoisonDmg * 4 + 3] = 4;
+
+    const modeGlobals = new Array<number>(22).fill(0);
+    modeGlobals[RemixModeGlobalIndex.SramRevision] = REMIX_2_0_1_SRAM_REVISION;
+    modeGlobals[RemixModeGlobalIndex.VsModeFlag] = 3;
+    modeGlobals[RemixModeGlobalIndex.KothTime] = 45;
+    modeGlobals[RemixModeGlobalIndex.StaminaTotalHp] = 199;
+    modeGlobals[RemixModeGlobalIndex.StockModeStockCountP1] = 0xff;
+    modeGlobals[RemixModeGlobalIndex.StockModeStockCountP2] = 5;
+    modeGlobals[RemixModeGlobalIndex.StockModeStockCountP3] = 3;
+    modeGlobals[RemixModeGlobalIndex.StockModeStockCountP4] = 0xff;
+    modeGlobals[RemixModeGlobalIndex.StockModePreviousStockCountP1] = 4;
+    modeGlobals[RemixModeGlobalIndex.StockModePreviousStockCountP2] = 0xff;
+    modeGlobals[RemixModeGlobalIndex.StockModePreviousStockCountP3] = 2;
+    modeGlobals[RemixModeGlobalIndex.StockModePreviousStockCountP4] = 1;
+    modeGlobals[RemixModeGlobalIndex.TagTeamStocks] = 4;
+    modeGlobals[RemixModeGlobalIndex.SmashketballType] = 1;
+    modeGlobals[RemixModeGlobalIndex.SmashketballWinningScore] = 15;
+    modeGlobals[RemixModeGlobalIndex.TugOfWarStocks] = 3;
+    modeGlobals[RemixModeGlobalIndex.IsSaltyRunback] = 1;
+
+    return {
+      toggles,
+      togglesCaptureSource: 0,
+      cssDebugMenu,
+      cssDebugMenuCaptureSource: 0,
+      modeGlobals,
+      modeGlobalsCaptureSource: 0,
+      malformedKinds: [],
+    };
+  };
+
+  it("parses RemixCssDebugMenu and looks up individual item/port values", () => {
+    const rs = makeFullRemixSettings();
+    const menu = parseRemixCssDebugMenu(rs);
+    expect(menu).not.toBeNull();
+    expect(menu?.shield).toEqual([7, 0, 0, 0]);
+    expect(menu?.size).toEqual([0, 2, 0, 0]);
+    expect(menu?.damage).toEqual([0, 0, 999, 0]);
+    expect(menu?.poisonDmg).toEqual([0, 0, 0, 4]);
+
+    expect(getRemixCssDebugMenuValue(rs, RemixCssDebugMenuItem.Damage, 2)).toBe(
+      999,
+    );
+    expect(getRemixCssDebugMenuValue(rs, -1, 0)).toBeUndefined();
+    expect(getRemixCssDebugMenuValue(rs, 19, 0)).toBeUndefined();
+    expect(
+      getRemixCssDebugMenuValue(rs, RemixCssDebugMenuItem.Shield, 4 as never),
+    ).toBeUndefined();
+
+    expect(parseRemixCssDebugMenu(null)).toBeNull();
+    expect(
+      parseRemixCssDebugMenu({ ...rs, cssDebugMenu: [1, 2, 3] }),
+    ).toBeNull();
+  });
+
+  it("parses RemixModeGlobals including staminaTotalHp and computed staminaHp", () => {
+    const rs = makeFullRemixSettings();
+    const globals = parseRemixModeGlobals(rs);
+    expect(globals).toEqual({
+      sramRevision: REMIX_2_0_1_SRAM_REVISION,
+      vsModeFlag: 3,
+      twelveCbFlag: 0,
+      kothTime: 45,
+      kothTeams: 0,
+      staminaTotalHp: 199,
+      staminaHp: 200,
+      stockModeStockCount: [0xff, 5, 3, 0xff],
+      stockModePreviousStockCount: [4, 0xff, 2, 1],
+      tagTeamStocks: 4,
+      smashketballType: 1,
+      smashketballSpawnGolden: 0,
+      smashketballWinningScore: 15,
+      tugOfWarStocks: 3,
+      tugOfWarTeams: 0,
+      tugOfWarIs1v1: 0,
+      isSaltyRunback: 1,
+    });
+
+    expect(parseRemixModeGlobals(null)).toBeNull();
+    expect(parseRemixModeGlobals({ ...rs, modeGlobals: [0x00f7] })).toBeNull();
+  });
+
+  it("looks up SmashRemix2.0.1 toggles by name and enforces goodName/sramRevision/null checks", async () => {
+    const rs = makeFullRemixSettings();
+    expect(getRemix201Toggle(rs, "holdToPause")).toBe(1);
+    expect(getRemix201Toggle(rs, "hitstun")).toBe(1);
+    expect(getRemix201Toggle(rs, "stopwatchItem")).toBe(4);
+    expect(getRemix201Toggle(rs, "playMusic")).toBe(1);
+    expect(getRemix201Toggle(rs, "stageSelectLayout")).toBe(1);
+    expect(getRemix201Toggle(rs, "mew")).toBe(1);
+
+    // toggles === null (unknown) returns undefined
+    expect(
+      getRemix201Toggle({ ...rs, toggles: null }, "holdToPause"),
+    ).toBeUndefined();
+
+    // Wrong sramRevision returns undefined
+    const badRevGlobals = [...rs.modeGlobals!];
+    badRevGlobals[0] = 0x00f8;
+    expect(
+      getRemix201Toggle({ ...rs, modeGlobals: badRevGlobals }, "holdToPause"),
+    ).toBeUndefined();
+
+    // Replay with matching goodName works; non-2.0.1 goodName returns undefined
+    const remixReplay = await parseReplay(
+      await serializeReplay(
+        makeReplay({ goodName: "SmashRemix2.0.1", remixSettings: rs }),
+      ),
+    );
+    expect(getRemix201Toggle(remixReplay, "holdToPause")).toBe(1);
+
+    const otherReplay = await parseReplay(
+      await serializeReplay(
+        makeReplay({ goodName: "SmashRemix2.0.2", remixSettings: rs }),
+      ),
+    );
+    expect(getRemix201Toggle(otherReplay, "holdToPause")).toBeUndefined();
   });
 });

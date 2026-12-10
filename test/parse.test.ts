@@ -10,11 +10,24 @@ import {
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
   MAGIC,
+  RemixCssDebugMenuItem,
+  RemixSettingsCaptureSource,
   SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
+  SaveDataKind,
+  SaveSource,
   V5_HEADER_SIZE,
 } from "../src/constants.js";
 import { ReplayParseError, parseReplay } from "../src/parse.js";
+import { getSaveData } from "../src/query.js";
+import {
+  REMIX_2_0_1_SRAM_REVISION,
+  REMIX_2_0_1_TOGGLE_COUNT,
+  getRemix201Toggle,
+  getRemixCssDebugMenuValue,
+  parseRemixCssDebugMenu,
+  parseRemixModeGlobals,
+} from "../src/remixSettings.js";
 import { serializeReplay } from "../src/serialize.js";
 import { makeReplay } from "./fixtures.js";
 
@@ -1495,6 +1508,18 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(resaved.countdownFrames).toEqual(parsed.countdownFrames);
     expect(resaved.frames).toEqual(parsed.frames);
     expect(resaved.pauses).toEqual(parsed.pauses);
+    expect(parsed.sessionSettings).toEqual({
+      countPerOp: 1,
+      countPerOpDenomPot: 0,
+      siDmaDuration: 2304,
+      expansionPak: true,
+      saveType: 2,
+      randomizeInterrupt: false,
+      saveSource: 1,
+    });
+    expect(parsed.cheatCodes).toEqual([]);
+    expect(parsed.remixSettings).toBeNull();
+    expect(parsed.hasRemixSettingsEvent).toBe(false);
   });
 
   it("throws ReplayParseError on out-of-range PauseFrame frame, port, pausingPort, or mid-span pausingPort change", async () => {
@@ -1605,5 +1630,543 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     await expect(parseReplay(changedNextIndexBytes)).rejects.toThrow(
       /pausingPort changed within pause after frame 0/,
     );
+  });
+
+  it("parses a genuine C++-generated fv5 Smash Remix 2.0.1 fixture with SessionSettings, SaveData, MatchSettings (99 B), RemixSettings, masked hitstun, countdown, and pause", async () => {
+    const bytes = new Uint8Array(
+      readFileSync(
+        new URL("./fixtures/real-v5-remix-trimmed.rmgr", import.meta.url),
+      ),
+    );
+    const parsed = await parseReplay(bytes);
+
+    expect(parsed.header.version).toBe(6);
+    expect(parsed.header.familyVersion).toBe(5);
+    expect(parsed.header.gameFamily).toBe(SMASH_64_FAMILY);
+    expect(parsed.header.goodName).toBe("SmashRemix2.0.1");
+    expect(parsed.header.clientName).toBe("RMG-K v0.9.16");
+    expect(parsed.matchStart.playerNames).toEqual(["Alice", "Bob", "", ""]);
+
+    expect(parsed.sessionSettings).not.toBeNull();
+    expect(parsed.sessionSettings?.saveSource).toBe(SaveSource.Blank);
+    expect(parsed.sessionSettings?.saveType).toBe(2);
+    expect(parsed.sessionSettings?.countPerOp).toBe(1);
+
+    expect(parsed.hasCheatCodeData).toBe(true);
+    expect(parsed.cheatCodes).toEqual([]);
+
+    expect(parsed.hasSaveDataEvent).toBe(true);
+    // RMG-K writes all 3 cartridge kinds (EEPROM=0 bytes, SRAM=512 bytes, FlashRAM=0 bytes)
+    expect(parsed.saveData).toHaveLength(3);
+    expect(getSaveData(parsed, SaveDataKind.Eeprom)).toEqual(new Uint8Array(0));
+    expect(getSaveData(parsed, SaveDataKind.FlashRam)).toEqual(
+      new Uint8Array(0),
+    );
+    const sram = getSaveData(parsed, SaveDataKind.Sram);
+    expect(sram).toBeDefined();
+    expect(sram?.byteLength).toBe(512);
+    // Replay.cpp unswizzles mupen64plus-core's host-word-order SRAM (^3 per §4.6)
+    expect([...sram!.subarray(0, 4)]).toEqual([0x4d, 0x41, 0x52, 0x53]);
+    expect(sram![4]).toBe(0xff);
+    expect(sram![511]).toBe(0xff);
+
+    expect(parsed.matchSettings?.sceneSeedValid).toBe(true);
+    expect(parsed.matchSettings?.sceneFrameCounter).toBe(707);
+    expect(parsed.matchSettings?.itemToggles).toBe(0x0000_0001_000f_1234n);
+
+    expect(parsed.hasRemixSettingsEvent).toBe(true);
+    expect(parsed.remixSettings).not.toBeNull();
+    expect(parsed.remixSettings?.malformedKinds).toEqual([]);
+    expect(parsed.remixSettings?.toggles).toHaveLength(
+      REMIX_2_0_1_TOGGLE_COUNT,
+    );
+    expect(parsed.remixSettings?.togglesCaptureSource).toBe(
+      RemixSettingsCaptureSource.SceneSwitch,
+    );
+    expect(getRemix201Toggle(parsed, "holdToPause")).toBe(1);
+    expect(getRemix201Toggle(parsed, "saltyRunback")).toBe(1);
+    expect(getRemix201Toggle(parsed, "hitstun")).toBe(1);
+    expect(getRemix201Toggle(parsed, "stopwatchItem")).toBe(4);
+    expect(getRemix201Toggle(parsed, "playMusic")).toBe(1);
+    expect(getRemix201Toggle(parsed, "stageSelectLayout")).toBe(1);
+    expect(getRemix201Toggle(parsed, "pokemonSfx")).toBe(2);
+    expect(getRemix201Toggle(parsed, "mew")).toBe(1);
+
+    expect(parsed.remixSettings?.cssDebugMenu).toHaveLength(76);
+    expect(parsed.remixSettings?.cssDebugMenuCaptureSource).toBe(0);
+    const cssMenu = parseRemixCssDebugMenu(parsed.remixSettings);
+    expect(cssMenu?.shield).toEqual([5, 0, 0, 0]);
+    expect(cssMenu?.size).toEqual([0, 1, 0, 0]);
+    expect(cssMenu?.damage).toEqual([150, 999, 0, 0]);
+    expect(
+      getRemixCssDebugMenuValue(
+        parsed.remixSettings,
+        RemixCssDebugMenuItem.Damage,
+        1,
+      ),
+    ).toBe(999);
+
+    expect(parsed.remixSettings?.modeGlobals).toHaveLength(22);
+    expect(parsed.remixSettings?.modeGlobalsCaptureSource).toBe(0);
+    const globals = parseRemixModeGlobals(parsed.remixSettings);
+    expect(globals?.sramRevision).toBe(REMIX_2_0_1_SRAM_REVISION);
+    expect(globals?.vsModeFlag).toBe(3);
+    expect(globals?.kothTime).toBe(45);
+    expect(globals?.staminaTotalHp).toBe(199);
+    expect(globals?.staminaHp).toBe(200);
+    expect(globals?.stockModeStockCount).toEqual([0xff, 5, 0xff, 0xff]);
+    expect(globals?.tagTeamStocks).toBe(3);
+    expect(globals?.smashketballWinningScore).toBe(10);
+    expect(globals?.tugOfWarStocks).toBe(3);
+
+    // Countdown, ongoing frames, pause span, and fv5 hitstunCounter masking
+    expect(parsed.countdownFrames?.map((f) => f.frame)).toEqual([-2, -1]);
+    expect(parsed.frames.map((f) => f.frame)).toEqual([0, 1, 2]);
+    expect(parsed.frames[0]?.ports[0]?.state?.hitstunCounter).toBe(0);
+    expect(parsed.frames[1]?.ports[0]?.state?.hitstunCounter).toBe(27);
+    expect(parsed.frames[2]?.ports[0]?.state?.hitstunCounter).toBe(14);
+    expect(parsed.hasPauseData).toBe(true);
+    expect(parsed.pauses).toHaveLength(1);
+    expect(parsed.pauses?.[0]?.afterFrame).toBe(1);
+    expect(parsed.pauses?.[0]?.pausingPort).toBe(0);
+    expect(parsed.pauses?.[0]?.frames).toHaveLength(2);
+    expect(parsed.matchEnd).toEqual({ finalFrame: 2, endReason: "normal" });
+
+    // Re-serializing preserves familyVersion 5 and all fields
+    const resaved = await parseReplay(
+      await serializeReplay({
+        gameFamily: parsed.header.gameFamily,
+        goodName: parsed.header.goodName,
+        clientName: parsed.header.clientName,
+        recordedAtEpochMillis: parsed.header.recordedAtEpochMillis,
+        matchStart: parsed.matchStart,
+        sessionSettings: parsed.sessionSettings ?? null,
+        cheatCodes: parsed.cheatCodes ?? [],
+        hasCheatCodeData: parsed.hasCheatCodeData ?? false,
+        saveData: parsed.saveData ?? [],
+        hasSaveDataEvent: parsed.hasSaveDataEvent ?? false,
+        matchSettings: parsed.matchSettings,
+        remixSettings: parsed.remixSettings ?? null,
+        hasRemixSettingsEvent: parsed.hasRemixSettingsEvent ?? false,
+        frames: parsed.frames,
+        countdownFrames: parsed.countdownFrames ?? [],
+        pauses: parsed.pauses ?? [],
+        hasPauseData: parsed.hasPauseData ?? false,
+        matchEnd: parsed.matchEnd,
+        matchResult: parsed.matchResult,
+      }),
+    );
+    expect(resaved.header.familyVersion).toBe(5);
+    expect(resaved.sessionSettings).toEqual(parsed.sessionSettings);
+    expect(resaved.saveData).toEqual(parsed.saveData);
+    expect(resaved.matchSettings).toEqual(parsed.matchSettings);
+    expect(resaved.remixSettings).toEqual(parsed.remixSettings);
+    expect(resaved.countdownFrames).toEqual(parsed.countdownFrames);
+    expect(resaved.frames).toEqual(parsed.frames);
+    expect(resaved.pauses).toEqual(parsed.pauses);
+  });
+
+  it("parses a genuine C++-generated fv5 Vanilla NA fixture (0x0F declared with 0 RemixSettings events)", async () => {
+    const bytes = new Uint8Array(
+      readFileSync(
+        new URL("./fixtures/real-v5-vanilla-trimmed.rmgr", import.meta.url),
+      ),
+    );
+    const parsed = await parseReplay(bytes);
+
+    expect(parsed.header.version).toBe(6);
+    expect(parsed.header.familyVersion).toBe(5);
+    expect(parsed.header.gameFamily).toBe(SMASH_64_FAMILY);
+    expect(parsed.header.goodName).toBe("Super Smash Bros. (U) [!]");
+    expect(parsed.hasRemixSettingsEvent).toBe(true);
+    expect(parsed.remixSettings).toBeNull();
+    expect(parsed.matchSettings?.sceneFrameCounter).toBe(0);
+    expect(parsed.matchSettings?.itemToggles).toBe(0x0000_0000_000a_55aan);
+    expect(parsed.countdownFrames?.map((f) => f.frame)).toEqual([-1]);
+    expect(parsed.frames.map((f) => f.frame)).toEqual([0, 1]);
+    expect(parsed.frames[0]?.ports[0]?.state?.hitstunCounter).toBe(0);
+    expect(parsed.frames[1]?.ports[0]?.state?.hitstunCounter).toBe(18);
+    expect(getRemix201Toggle(parsed, "holdToPause")).toBeUndefined();
+  });
+
+  it("parses 15-byte vs 16-byte SessionSettings and intermediate 91-byte MatchSettings", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+
+    const buildWithSizes = async (
+      sessionSize: number,
+      matchSettingsSize: number,
+    ) => {
+      const w = new BinaryWriter();
+      w.writeU8(EventCode.EventPayloads);
+      w.writeU8(7);
+      w.writeU8(EventCode.MatchStart);
+      w.writeU16(132);
+      w.writeU8(EventCode.SessionSettings);
+      w.writeU16(sessionSize);
+      w.writeU8(EventCode.InputFrame);
+      w.writeU16(9);
+      w.writeU8(EventCode.StateFrame);
+      w.writeU16(71);
+      w.writeU8(EventCode.MatchSettings);
+      w.writeU16(matchSettingsSize);
+      w.writeU8(EventCode.MatchEnd);
+      w.writeU16(5);
+      w.writeU8(EventCode.MatchResult);
+      w.writeU16(4);
+
+      w.writeBytes(matchStartBytes);
+      w.writeU8(EventCode.SessionSettings);
+      w.writeU32(2); // countPerOp
+      w.writeU32(0); // countPerOpDenomPot
+      w.writeI32(1280); // siDmaDuration
+      w.writeU8(1); // expansionPak
+      w.writeU8(2); // saveType
+      w.writeU8(1); // randomizeInterrupt
+      if (sessionSize >= 16) w.writeU8(3); // saveSource
+      if (sessionSize > 16) w.writeBytes(new Uint8Array(sessionSize - 16));
+
+      writeRawMatchSettings87(w);
+      if (matchSettingsSize >= 91) w.writeU32(444); // sceneFrameCounter
+      if (matchSettingsSize >= 99) w.writeBigU64(0x0000_0001_0000_000fn);
+      if (matchSettingsSize > 99) {
+        w.writeBytes(new Uint8Array(matchSettingsSize - 99));
+      }
+
+      writeRawInputFrame(w, 0, 0);
+      writeRawStateFrame(w, 0, 0);
+      w.writeU8(EventCode.MatchEnd);
+      w.writeI32(0);
+      w.writeU8(1);
+      w.writeU8(EventCode.MatchResult);
+      w.writeBytes(new Uint8Array(4));
+      return parseReplay(
+        await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+          familyVersion: 5,
+        }),
+      );
+    };
+
+    const parsed15And91 = await buildWithSizes(15, 91);
+    expect(parsed15And91.sessionSettings).toEqual({
+      countPerOp: 2,
+      countPerOpDenomPot: 0,
+      siDmaDuration: 1280,
+      expansionPak: true,
+      saveType: 2,
+      randomizeInterrupt: true,
+    });
+    expect(parsed15And91.sessionSettings?.saveSource).toBeUndefined();
+    expect(parsed15And91.matchSettings?.sceneFrameCounter).toBe(444);
+    expect(parsed15And91.matchSettings?.itemToggles).toBeUndefined();
+
+    // Forward-compat extra bytes on both SessionSettings (20 B) and MatchSettings (103 B)
+    const parsedExtra = await buildWithSizes(20, 103);
+    expect(parsedExtra.sessionSettings?.saveSource).toBe(3);
+    expect(parsedExtra.matchSettings?.sceneFrameCounter).toBe(444);
+    expect(parsedExtra.matchSettings?.itemToggles).toBe(0x0000_0001_0000_000fn);
+  });
+
+  it("validates SaveData (0x0E) chunk reassembly: valid multi-chunk, totalSize == 0, unknown kinds, and malformed groups", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+
+    interface RawSaveEv {
+      frame: number;
+      kind: number;
+      reserved?: [number, number, number];
+      totalSize: number;
+      offset: number;
+      data?: Uint8Array;
+    }
+
+    const buildWithSaveEvents = async (
+      events: RawSaveEv[],
+      interleaveIndex?: number,
+    ) => {
+      const w = new BinaryWriter();
+      w.writeU8(EventCode.EventPayloads);
+      w.writeU8(5);
+      w.writeU8(EventCode.MatchStart);
+      w.writeU16(132);
+      w.writeU8(EventCode.SaveData);
+      w.writeU16(272);
+      w.writeU8(EventCode.CheatCode);
+      w.writeU16(14);
+      w.writeU8(EventCode.InputFrame);
+      w.writeU16(9);
+      w.writeU8(EventCode.MatchEnd);
+      w.writeU16(5);
+
+      w.writeBytes(matchStartBytes);
+      events.forEach((ev, idx) => {
+        if (interleaveIndex === idx) {
+          // Interrupt consecutive SaveData stream with a CheatCode event
+          w.writeU8(EventCode.CheatCode);
+          w.writeI32(0);
+          w.writeU16(0);
+          w.writeU32(0x80000000);
+          w.writeU32(1);
+        }
+        w.writeU8(EventCode.SaveData);
+        w.writeI32(ev.frame);
+        w.writeU8(ev.kind);
+        const res = ev.reserved ?? [0, 0, 0];
+        w.writeU8(res[0]);
+        w.writeU8(res[1]);
+        w.writeU8(res[2]);
+        w.writeU32(ev.totalSize);
+        w.writeU32(ev.offset);
+        const buf = new Uint8Array(256);
+        if (ev.data) buf.set(ev.data.subarray(0, 256));
+        w.writeBytes(buf);
+      });
+      writeRawInputFrame(w, 0, 0);
+      w.writeU8(EventCode.MatchEnd);
+      w.writeI32(0);
+      w.writeU8(1);
+      return parseReplay(await buildRawFile(w.toUint8Array(), ""));
+    };
+
+    // Valid multi-chunk (300 bytes) + totalSize == 0 + unknown kind 99 skipped
+    const chunk0 = new Uint8Array(256).fill(0x11);
+    const chunk1 = new Uint8Array(256);
+    chunk1.fill(0x22, 0, 44);
+    const validParsed = await buildWithSaveEvents([
+      { frame: 0, kind: 1, totalSize: 300, offset: 0, data: chunk0 },
+      { frame: 0, kind: 1, totalSize: 300, offset: 256, data: chunk1 },
+      { frame: 0, kind: 0, totalSize: 0, offset: 0 },
+      {
+        frame: 0,
+        kind: 99,
+        totalSize: 10,
+        offset: 0,
+        data: new Uint8Array(256).fill(0x55),
+      },
+    ]);
+    expect(validParsed.hasSaveDataEvent).toBe(true);
+    expect(validParsed.saveData).toHaveLength(2);
+    expect(getSaveData(validParsed, SaveDataKind.Sram)?.byteLength).toBe(300);
+    expect(getSaveData(validParsed, SaveDataKind.Sram)?.[0]).toBe(0x11);
+    expect(getSaveData(validParsed, SaveDataKind.Sram)?.[299]).toBe(0x22);
+    expect(getSaveData(validParsed, SaveDataKind.Eeprom)).toEqual(
+      new Uint8Array(0),
+    );
+
+    // Malformed cases — each drops the invalid kind cleanly without throwing
+    // 1. Bad offset (starts at 256 instead of 0)
+    const badStart = await buildWithSaveEvents([
+      { frame: 0, kind: 1, totalSize: 256, offset: 256 },
+    ]);
+    expect(badStart.saveData).toEqual([]);
+
+    // 2. Gap in offset (0 -> 512)
+    const gapOffset = await buildWithSaveEvents([
+      { frame: 0, kind: 1, totalSize: 768, offset: 0 },
+      { frame: 0, kind: 1, totalSize: 768, offset: 512 },
+    ]);
+    expect(gapOffset.saveData).toEqual([]);
+
+    // 3. Mismatched totalSize mid-group
+    const badTotal = await buildWithSaveEvents([
+      { frame: 0, kind: 1, totalSize: 512, offset: 0 },
+      { frame: 0, kind: 1, totalSize: 300, offset: 256 },
+    ]);
+    expect(badTotal.saveData).toEqual([]);
+
+    // 4. Non-zero padding past totalSize
+    const badPadData = new Uint8Array(256);
+    badPadData[200] = 0x01;
+    const badPad = await buildWithSaveEvents([
+      { frame: 0, kind: 1, totalSize: 100, offset: 0, data: badPadData },
+    ]);
+    expect(badPad.saveData).toEqual([]);
+
+    // 5. Non-zero reserved byte
+    const badRes = await buildWithSaveEvents([
+      { frame: 0, kind: 1, reserved: [0, 1, 0], totalSize: 10, offset: 0 },
+    ]);
+    expect(badRes.saveData).toEqual([]);
+
+    // 6. Truncated group (1 of 2 chunks)
+    const truncated = await buildWithSaveEvents([
+      { frame: 0, kind: 1, totalSize: 512, offset: 0 },
+    ]);
+    expect(truncated.saveData).toEqual([]);
+
+    // 7. Non-consecutive duplicate for same (frame, kind)
+    const nonConsec = await buildWithSaveEvents(
+      [
+        { frame: 0, kind: 1, totalSize: 16, offset: 0 },
+        { frame: 0, kind: 1, totalSize: 16, offset: 0 },
+      ],
+      1,
+    );
+    expect(nonConsec.saveData).toEqual([]);
+  });
+
+  it("validates RemixSettings (0x0F) chunk reassembly: valid, captureSource 0/1, kind 0 totalCount == 0 (unknown), unknown kinds, and malformed groups", async () => {
+    const matchStartBytes = await realMatchStartBytes();
+
+    interface RawRemixEv {
+      kind: number;
+      captureSource: number;
+      reserved?: [number, number];
+      totalCount: number;
+      offset: number;
+      data?: number[];
+    }
+
+    const buildWithRemixEvents = async (
+      events: RawRemixEv[],
+      interleaveIndex?: number,
+    ) => {
+      const w = new BinaryWriter();
+      w.writeU8(EventCode.EventPayloads);
+      w.writeU8(8);
+      w.writeU8(EventCode.MatchStart);
+      w.writeU16(132);
+      w.writeU8(EventCode.InputFrame);
+      w.writeU16(9);
+      w.writeU8(EventCode.StateFrame);
+      w.writeU16(71);
+      w.writeU8(EventCode.MatchSettings);
+      w.writeU16(99);
+      w.writeU8(EventCode.RemixSettings);
+      w.writeU16(268);
+      w.writeU8(EventCode.PauseFrame);
+      w.writeU16(14);
+      w.writeU8(EventCode.MatchEnd);
+      w.writeU16(5);
+      w.writeU8(EventCode.MatchResult);
+      w.writeU16(4);
+
+      w.writeBytes(matchStartBytes);
+      writeRawMatchSettings87(w);
+      w.writeU32(0); // sceneFrameCounter
+      w.writeBigU64(0n); // itemToggles
+
+      events.forEach((ev, idx) => {
+        if (interleaveIndex === idx) {
+          // Interrupt RemixSettings run with an InputFrame+StateFrame
+          writeRawInputFrame(w, 0, 0);
+          writeRawStateFrame(w, 0, 0);
+        }
+        w.writeU8(EventCode.RemixSettings);
+        w.writeU8(ev.kind);
+        w.writeU8(ev.captureSource);
+        const res = ev.reserved ?? [0, 0];
+        w.writeU8(res[0]);
+        w.writeU8(res[1]);
+        w.writeU32(ev.totalCount);
+        w.writeU32(ev.offset);
+        for (let i = 0; i < 64; i++) {
+          w.writeU32(ev.data?.[i] ?? 0);
+        }
+      });
+
+      if (interleaveIndex === undefined) {
+        writeRawInputFrame(w, 0, 0);
+        writeRawStateFrame(w, 0, 0);
+      }
+      w.writeU8(EventCode.MatchEnd);
+      w.writeI32(0);
+      w.writeU8(1);
+      w.writeU8(EventCode.MatchResult);
+      w.writeBytes(new Uint8Array(4));
+      return parseReplay(
+        await buildRawFile(w.toUint8Array(), SMASH_64_FAMILY, {
+          familyVersion: 5,
+        }),
+      );
+    };
+
+    // 1. kind 0 totalCount == 0 -> toggles: null (NOT []), captureSource preserved, not malformed;
+    //    unknown kind 7 skipped cleanly; kind 2 valid
+    const parsedUnknownToggles = await buildWithRemixEvents([
+      { kind: 0, captureSource: 1, totalCount: 0, offset: 0 },
+      { kind: 7, captureSource: 0, totalCount: 1, offset: 0, data: [1234] },
+      {
+        kind: 2,
+        captureSource: 1,
+        totalCount: 2,
+        offset: 0,
+        data: [0x00f7, 3],
+      },
+    ]);
+    expect(parsedUnknownToggles.remixSettings).toEqual({
+      toggles: null,
+      togglesCaptureSource: 1,
+      cssDebugMenu: null,
+      cssDebugMenuCaptureSource: null,
+      modeGlobals: [0x00f7, 3],
+      modeGlobalsCaptureSource: 1,
+      malformedKinds: [],
+    });
+
+    // 2. Malformed kind 0 (non-zero reserved) does not corrupt valid kind 2
+    const badReserved = await buildWithRemixEvents([
+      {
+        kind: 0,
+        captureSource: 0,
+        reserved: [1, 0],
+        totalCount: 1,
+        offset: 0,
+        data: [1],
+      },
+      { kind: 2, captureSource: 0, totalCount: 1, offset: 0, data: [0x00f7] },
+    ]);
+    expect(badReserved.remixSettings?.toggles).toBeNull();
+    expect(badReserved.remixSettings?.togglesCaptureSource).toBeNull();
+    expect(badReserved.remixSettings?.modeGlobals).toEqual([0x00f7]);
+    expect(badReserved.remixSettings?.malformedKinds).toEqual([0]);
+
+    // 3. Mismatched totalCount across chunks
+    const badTotal = await buildWithRemixEvents([
+      { kind: 1, captureSource: 0, totalCount: 76, offset: 0 },
+      { kind: 1, captureSource: 0, totalCount: 75, offset: 64 },
+    ]);
+    expect(badTotal.remixSettings?.cssDebugMenu).toBeNull();
+    expect(badTotal.remixSettings?.malformedKinds).toEqual([1]);
+
+    // 4. Mismatched captureSource across chunks
+    const badCap = await buildWithRemixEvents([
+      { kind: 1, captureSource: 0, totalCount: 76, offset: 0 },
+      { kind: 1, captureSource: 1, totalCount: 76, offset: 64 },
+    ]);
+    expect(badCap.remixSettings?.cssDebugMenu).toBeNull();
+    expect(badCap.remixSettings?.malformedKinds).toEqual([1]);
+
+    // 5. Bad offset (gap / wrong start)
+    const badOffset = await buildWithRemixEvents([
+      { kind: 1, captureSource: 0, totalCount: 76, offset: 64 },
+    ]);
+    expect(badOffset.remixSettings?.cssDebugMenu).toBeNull();
+    expect(badOffset.remixSettings?.malformedKinds).toEqual([1]);
+
+    // 6. Non-zero trailing words past totalCount
+    const trailingWord = new Array<number>(64).fill(0);
+    trailingWord[0] = 0x00f7;
+    trailingWord[5] = 1; // past totalCount=1
+    const badTrailing = await buildWithRemixEvents([
+      {
+        kind: 2,
+        captureSource: 0,
+        totalCount: 1,
+        offset: 0,
+        data: trailingWord,
+      },
+    ]);
+    expect(badTrailing.remixSettings?.modeGlobals).toBeNull();
+    expect(badTrailing.remixSettings?.malformedKinds).toEqual([2]);
+
+    // 7. Duplicate non-consecutive group for same kind
+    const dupNonConsec = await buildWithRemixEvents(
+      [
+        { kind: 2, captureSource: 0, totalCount: 1, offset: 0, data: [0x00f7] },
+        { kind: 2, captureSource: 0, totalCount: 1, offset: 0, data: [0x00f7] },
+      ],
+      1,
+    );
+    expect(dupNonConsec.remixSettings?.modeGlobals).toBeNull();
+    expect(dupNonConsec.remixSettings?.malformedKinds).toEqual([2]);
   });
 });
