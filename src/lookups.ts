@@ -2,19 +2,88 @@
  * Display names, IDs, constants, and classifications for characters, stages,
  * and action states across supported games/mods (scoped by goodName).
  *
- * Source: docs/RMGR_SPEC.md sections 7.1-7.3.
+ * Source: docs/RMGR_SPEC.md sections 8.1-8.3.
  */
 
 export type Language = "en" | "ja";
 
 export const GoodName = {
   SmashRemix2_0_1: "SmashRemix2.0.1",
-  SuperSmashBros_U: "SuperSmashBros (U)",
-  SuperSmashBros_J: "SuperSmashBros (J)",
+  SuperSmashBros_U: "Super Smash Bros. (U) [!]",
+  SuperSmashBros_J: "Nintendo All-Star! Dairantou Smash Brothers (J) [!]",
+  /** 19XXTE 1.6 (NA). */
+  Te19XX_1_6: "19XX TE 1.6",
+  /**
+   * Written only by early prototype recorders for 19XXTE's JP build; readers
+   * should accept it, but it is untested (`docs/RMGR_SPEC.md` §5).
+   */
+  Te19XXJ_1_1: "19XXTEJ 1.1",
+  /**
+   * @deprecated No recorder recognizes a PAL build, so this value never
+   * appears in a file. It is kept only so existing imports keep compiling.
+   */
   SuperSmashBros_E: "SuperSmashBros (E)",
 } as const;
 
 export type GoodName = (typeof GoodName)[keyof typeof GoodName] | string;
+
+/** A ROM build the RMG-K recorder recognizes (`docs/RMGR_SPEC.md` §5). */
+export interface RecognizedRom {
+  /** Lowercase hex MD5 of the ROM file, as keyed in `mupen64plus.ini`. */
+  readonly md5: string;
+  /** The `GoodName` the recorder writes to `ReplayHeader.goodName`. */
+  readonly goodName: string;
+  /** Human-readable build name. */
+  readonly description: string;
+}
+
+/**
+ * The four ROM builds the recorder recognizes by MD5, in the order the spec
+ * lists them. A file written for any other ROM has an empty `gameFamily`. The
+ * MD5s are the `mupen64plus.ini` section keys of these builds, not values the
+ * spec itself spells out.
+ */
+export const RECOGNIZED_ROMS: readonly RecognizedRom[] = [
+  {
+    md5: "2b2d6b295106c54216b7fc7a2f14346e",
+    goodName: GoodName.SmashRemix2_0_1,
+    description: "Smash Remix 2.0.1",
+  },
+  {
+    md5: "f7c52568a31aadf26e14dc2b6416b2ed",
+    goodName: GoodName.SuperSmashBros_U,
+    description: "Super Smash Bros. (vanilla NTSC-U v1.0)",
+  },
+  {
+    md5: "66db457b130d31a286a23d6e4dd9726e",
+    goodName: GoodName.SuperSmashBros_J,
+    description: "Nintendo All-Star! Dairantou Smash Brothers (vanilla NTSC-J)",
+  },
+  {
+    md5: "c963d69990f4d7755d83e052e8158330",
+    goodName: GoodName.Te19XX_1_6,
+    description: "19XXTE 1.6 (NA)",
+  },
+];
+
+/**
+ * Looks up a recognized ROM build by the MD5 of the ROM file (hex, any case),
+ * or `undefined` if the recorder doesn't recognize it.
+ */
+export function getRecognizedRomByMd5(md5: string): RecognizedRom | undefined {
+  const wanted = md5.trim().toLowerCase();
+  return RECOGNIZED_ROMS.find((rom) => rom.md5 === wanted);
+}
+
+/**
+ * Looks up a recognized ROM build by `ReplayHeader.goodName`, or `undefined`
+ * for any other value (including the prototype-only `19XXTEJ 1.1`).
+ */
+export function getRecognizedRomByGoodName(
+  goodName: string,
+): RecognizedRom | undefined {
+  return RECOGNIZED_ROMS.find((rom) => rom.goodName === goodName);
+}
 
 export const CharacterId = {
   // Vanilla (0x00-0x1C)
@@ -1588,11 +1657,23 @@ class StandardGameDefinitions implements GameDefinitions {
 
   getStageName(id: number, lang: Language = "en"): string {
     const table = lang === "ja" ? this.stageNames.ja : this.stageNames.en;
+    // On 19XXTE, stage 0x0E is "Battlefield" (Duel Zone in vanilla;
+    // docs/RMGR_SPEC.md section 5).
+    if (id === StageId.DuelZone && this.isTe19XX()) {
+      return table[StageId.Battlefield] ?? "Battlefield";
+    }
     return (
       table[id] ??
       (lang === "ja"
         ? `ステージ 0x${id.toString(16)}`
         : `Stage 0x${id.toString(16)}`)
+    );
+  }
+
+  private isTe19XX(): boolean {
+    return (
+      this.goodName === GoodName.Te19XX_1_6 ||
+      this.goodName === GoodName.Te19XXJ_1_1
     );
   }
 
@@ -2206,11 +2287,10 @@ export function getCharacterGroup(
 }
 
 // ---------------------------------------------------------------------------
-// Item/Weapon kinds (docs/RMGR_SPEC.md section 7.6) - ItemUpdate.kind's
-// enum, selected by ItemUpdate.linkId. SmashRemix2.0.1-specific (this is
-// currently the only goodName the recorder ever emits ItemUpdate for), so
-// unlike the character/stage/action-state lookups above, these aren't
-// routed through GameDefinitions/getGameDefinitions.
+// Item/Weapon kinds (docs/RMGR_SPEC.md section 8.6) - ItemUpdate.kind's
+// enum, selected by ItemUpdate.linkId. The numbering is the same for every
+// recognized build, so unlike the character/stage/action-state lookups above,
+// these aren't routed through GameDefinitions/getGameDefinitions.
 //
 // No Japanese names are provided - none are documented yet, and guessing
 // would be worse than just returning the English name for both languages.
@@ -2225,7 +2305,7 @@ export const ItemLinkId = {
 /**
  * Free-flying character special-move projectiles (`ItemUpdate.linkId ==
  * ItemLinkId.Weapon`). Confirmed against a real SSB64 decompilation
- * (VetriTheRetri/ssb-decomp-re) - see docs/RMGR_SPEC.md section 7.6.
+ * (VetriTheRetri/ssb-decomp-re) - see docs/RMGR_SPEC.md section 8.6.
  */
 export const WPKind = {
   Fireball: 0x00,
@@ -2262,7 +2342,7 @@ export const WPKind = {
  * Remix's own `src/Hazards.asm`, which the decomp cross-check confirms
  * uses the same numbering. `Bumper`/`Chansey` legitimately appear twice at
  * different values - that's the source enum's own structure, not a
- * transcription error. See docs/RMGR_SPEC.md section 7.6.
+ * transcription error. See docs/RMGR_SPEC.md section 8.6.
  */
 export const ITKind = {
   Crate: 0x00,

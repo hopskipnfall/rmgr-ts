@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Recognized ROM builds**: `RECOGNIZED_ROMS`, `getRecognizedRomByMd5` and `getRecognizedRomByGoodName` list the four builds the recorder recognizes (Smash Remix 2.0.1, vanilla NTSC-U and NTSC-J, 19XXTE 1.6), and `getStageName` labels stage `0x0E` "Battlefield" for 19XXTE. The README now lists supported builds and points to the spec's known limitations (§9).
+- **Team fields and countdown/pause events** (`smash64` `familyVersion` 2 and 4): `MatchSettings.teamAttack`, the real `teamColor`/`portTeam` values with `getPortColor`, negative countdown frames in `countdownFrames`, and `PauseFrame` events in `pauses`.
 - **`smash64` `familyVersion` 5 support** (see `docs/RMGR_SPEC.md` in [Jay-Day/RMG-K#307](https://github.com/Jay-Day/RMG-K/pull/307)):
   - Bumped `SMASH_64_FAMILY_VERSION` to `5`.
   - Parsed and serialized `MatchSettings` (`0x08`, 99 bytes) trailing fields `sceneFrameCounter` (`u32`) and `itemToggles` (`bigint` `u64`), with backward compatibility for 75/76/87-byte payloads.
@@ -18,6 +20,11 @@
   - Added `BinaryReader.readBigU64()` and `BinaryWriter.writeBigU64(value: bigint)` for exact 64-bit unsigned values.
 - **Constants**:
   - Added `SaveSource`, `SaveDataKind`, `RemixSettingsKind`, `RemixSettingsCaptureSource`, `RemixCssDebugMenuItem`, `RemixModeGlobalIndex`, and payload size constants for v4/v5 and core events.
+
+### Fixed
+
+- `GoodName` held ROM names that never appear in files. `SuperSmashBros_U` and `SuperSmashBros_J` now hold the canonical `mupen64plus.ini` names (`Super Smash Bros. (U) [!]` and `Nintendo All-Star! Dairantou Smash Brothers (J) [!]`), and `Te19XX_1_6` and `Te19XXJ_1_1` were added. `SuperSmashBros_E` is deprecated; no recorder recognizes a PAL build.
+- Source comments cited the spec's old section numbers for the reference tables.
 
 ### Compatibility Notes
 

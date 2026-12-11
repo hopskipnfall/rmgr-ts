@@ -2,7 +2,8 @@
 
 A TypeScript reader/writer for RMG-K's `.rmgr` replay file format — per-match
 recordings of controller inputs, and (for a recognized game family) in-memory
-game state for _Super Smash Bros. (N64) — Smash Remix_.
+game state for _Super Smash Bros. (N64)_: Smash Remix 2.0.1, vanilla NTSC-U
+and NTSC-J, and 19XXTE 1.6.
 
 > This is an unofficial, fan-made project and is not affiliated with,
 > endorsed by, or sponsored by Nintendo. "Super Smash Bros." and other
@@ -22,6 +23,32 @@ repository refer to that specification.
 
 > This package has no dependency on the C++ build, and lives in its own
 > repository, separate from `RMG-K`.
+
+## Supported builds and known limitations
+
+The recorder recognizes four ROM builds by MD5 and writes the `smash64` game
+family for them; any other ROM produces a core-only (inputs) file. They all
+share one `familyVersion` and event layout, and `header.goodName` tells them
+apart:
+
+| `goodName`                                            | Build               |
+| ----------------------------------------------------- | ------------------- |
+| `SmashRemix2.0.1`                                     | Smash Remix 2.0.1   |
+| `Super Smash Bros. (U) [!]`                           | vanilla NTSC-U v1.0 |
+| `Nintendo All-Star! Dairantou Smash Brothers (J) [!]` | vanilla NTSC-J      |
+| `19XX TE 1.6`                                         | 19XXTE 1.6 (NA)     |
+
+`RECOGNIZED_ROMS`, `getRecognizedRomByMd5` and `getRecognizedRomByGoodName`
+expose this list. Fields a build doesn't have are written as `0`: vanilla and
+19XXTE files carry no Remix gameplay toggles, `sceneFrameCounter`, upper
+`itemToggles` bits or `RemixSettings` events, so check `goodName` before
+reading them. Early prototype files may use `19XXTEJ 1.1` for 19XXTE's JP build;
+they parse but are untested.
+
+Some things are not recorded or can't be re-simulated exactly (for example
+Remix settings omissions, Classic vs Modern Sonic, 12-Character Battle, Salty
+Runback rematches without a `sceneSeed`, and King of the Hill drift). The
+specification's "Known limitations" section (§9) is the authoritative list.
 
 ## Install
 
@@ -332,6 +359,14 @@ getCharacterName(CharacterId.Fox, "ja"); // "フォックス"
 getStageName(StageId.DreamLand); // "Dream Land"
 getActionStateName(ActionStateId.CliffCatch); // "CliffCatch"
 isLedgeState(state.actionStateId); // true if in a ledge animation
+```
+
+Pass `{ goodName: replay.header.goodName }` to `getStageName` so build-specific
+labels resolve correctly (on 19XXTE, stage `0x0E` is "Battlefield", not "Duel
+Zone"):
+
+```ts
+getStageName(0x0e, { goodName: replay.header.goodName });
 ```
 
 ## Design notes
