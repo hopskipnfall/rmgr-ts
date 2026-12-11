@@ -15,9 +15,7 @@ and NTSC-J, and 19XXTE 1.6.
 > versions (v4 and below) are not supported.
 
 The canonical on-disk format specification (`docs/RMGR_SPEC.md`) lives in the
-[`RMG-K`](https://github.com/Jay-Day/RMG-K) repository (see
-[Jay-Day/RMG-K#307](https://github.com/Jay-Day/RMG-K/pull/307) for `smash64`
-`familyVersion` 5), where the C++ recorder that writes `.rmgr` files is
+[`RMG-K`](https://github.com/Jay-Day/RMG-K) repository, where the C++ recorder that writes `.rmgr` files is
 maintained. Section references to `docs/RMGR_SPEC.md` throughout this
 repository refer to that specification.
 

@@ -40,8 +40,9 @@ export interface RecognizedRom {
 /**
  * The four ROM builds the recorder recognizes by MD5, in the order the spec
  * lists them. A file written for any other ROM has an empty `gameFamily`. The
- * MD5s are the `mupen64plus.ini` section keys of these builds, not values the
- * spec itself spells out.
+ * MD5s come from the recorder's recognized-ROM table (RMG-K
+ * `Source/RMG-Core/Replay/ReplaySession.cpp`); the spec names the builds but
+ * does not spell out the MD5s.
  */
 export const RECOGNIZED_ROMS: readonly RecognizedRom[] = [
   {
@@ -1631,10 +1632,7 @@ class StandardGameDefinitions implements GameDefinitions {
     en: CHARACTER_NAMES,
     ja: CHARACTER_NAMES_JA,
   };
-  readonly stageNames = {
-    en: STAGE_NAMES,
-    ja: STAGE_NAMES_JA,
-  };
+  readonly stageNames: GameDefinitions["stageNames"];
   readonly actionStateNames = {
     en: ACTION_STATE_NAMES,
     ja: ACTION_STATE_NAMES_JA,
@@ -1642,6 +1640,22 @@ class StandardGameDefinitions implements GameDefinitions {
 
   constructor(goodName: string = GoodName.SmashRemix2_0_1) {
     this.goodName = goodName;
+    // On 19XXTE, stage 0x0E is "Battlefield" (Duel Zone in vanilla;
+    // docs/RMGR_SPEC.md section 5).
+    const te =
+      goodName === GoodName.Te19XX_1_6 || goodName === GoodName.Te19XXJ_1_1;
+    this.stageNames = te
+      ? {
+          en: {
+            ...STAGE_NAMES,
+            [StageId.DuelZone]: STAGE_NAMES[StageId.Battlefield] as string,
+          },
+          ja: {
+            ...STAGE_NAMES_JA,
+            [StageId.DuelZone]: STAGE_NAMES_JA[StageId.Battlefield] as string,
+          },
+        }
+      : { en: STAGE_NAMES, ja: STAGE_NAMES_JA };
   }
 
   getCharacterName(id: number, lang: Language = "en"): string {
@@ -1657,23 +1671,11 @@ class StandardGameDefinitions implements GameDefinitions {
 
   getStageName(id: number, lang: Language = "en"): string {
     const table = lang === "ja" ? this.stageNames.ja : this.stageNames.en;
-    // On 19XXTE, stage 0x0E is "Battlefield" (Duel Zone in vanilla;
-    // docs/RMGR_SPEC.md section 5).
-    if (id === StageId.DuelZone && this.isTe19XX()) {
-      return table[StageId.Battlefield] ?? "Battlefield";
-    }
     return (
       table[id] ??
       (lang === "ja"
         ? `ステージ 0x${id.toString(16)}`
         : `Stage 0x${id.toString(16)}`)
-    );
-  }
-
-  private isTe19XX(): boolean {
-    return (
-      this.goodName === GoodName.Te19XX_1_6 ||
-      this.goodName === GoodName.Te19XXJ_1_1
     );
   }
 

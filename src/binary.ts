@@ -215,11 +215,21 @@ export class BinaryWriter {
     this.push(bytes);
   }
 
-  /** Writes `str` as fixed-width ASCII, truncated or zero-padded to `width`. */
+  /**
+   * Writes `str` as fixed-width UTF-8, zero-padded to `width`. A longer
+   * string is cut at a character boundary, never inside a multi-byte
+   * character (`docs/RMGR_SPEC.md` §7).
+   */
   writeFixedString(str: string, width: number): void {
     const encoded = textEncoder.encode(str);
+    let end = Math.min(encoded.length, width);
+    if (end < encoded.length) {
+      // Back off over UTF-8 continuation bytes (0b10xxxxxx) so we cut before
+      // the lead byte of the character that doesn't fit.
+      while (end > 0 && (encoded[end]! & 0xc0) === 0x80) end--;
+    }
     const chunk = new Uint8Array(width);
-    chunk.set(encoded.subarray(0, width));
+    chunk.set(encoded.subarray(0, end));
     this.push(chunk);
   }
 

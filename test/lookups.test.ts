@@ -883,4 +883,13 @@ describe("recognized ROM builds", () => {
     );
     expect(getStageName(0x0e)).toBe("Duel Zone");
   });
+
+  it("reflects the 19XXTE stage override in the per-game stageNames table", () => {
+    const te = getGameDefinitions(GoodName.Te19XX_1_6);
+    expect(te.stageNames.en[0x0e]).toBe("Battlefield");
+    expect(te.stageNames.ja[0x0e]).toBe("戦場");
+    expect(
+      getGameDefinitions(GoodName.SuperSmashBros_U).stageNames.en[0x0e],
+    ).toBe("Duel Zone");
+  });
 });

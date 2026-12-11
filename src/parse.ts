@@ -151,7 +151,7 @@ function parseEventPayloads(reader: BinaryReader): Map<number, number> {
 
 function parseMatchStart(reader: BinaryReader): MatchStart {
   const playerNames = readPortTuple(() =>
-    reader.readFixedString(PLAYER_NAME_WIDTH),
+    reader.readFixedUtf8String(PLAYER_NAME_WIDTH),
   );
   const slotType = readPortTuple(() => slotTypeFromWire(reader.readU8()));
   return { playerNames, slotType };

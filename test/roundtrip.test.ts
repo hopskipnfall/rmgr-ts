@@ -385,6 +385,19 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.matchEnd.endReason).toBe("aborted");
   });
 
+  it("round-trips non-ASCII player names as UTF-8", async () => {
+    const long = "ジェイ".repeat(4); // 36 bytes: cut at a character boundary
+    const input = makeReplay({
+      matchStart: makeMatchStart({
+        playerNames: ["ジェイ", "Zoë", long, ""],
+      }),
+    });
+    const parsed = await parseReplay(await serializeReplay(input));
+    expect(parsed.matchStart.playerNames[0]).toBe("ジェイ");
+    expect(parsed.matchStart.playerNames[1]).toBe("Zoë");
+    expect(parsed.matchStart.playerNames[2]).toBe("ジェイ".repeat(3) + "ジ");
+  });
+
   it("preserves 32-character player names at exactly the field width", async () => {
     const name32 = "abcdefghijklmnopqrstuvwxyz012345".slice(0, 32);
     expect(name32).toHaveLength(32);

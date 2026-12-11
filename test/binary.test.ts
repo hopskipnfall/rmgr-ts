@@ -145,3 +145,14 @@ describe("BinaryWriter -> BinaryReader round trip", () => {
     expect(() => r.readBigU64()).toThrow(RangeError);
   });
 });
+
+describe("writeFixedString character boundaries", () => {
+  it("never splits a multi-byte UTF-8 character when truncating", () => {
+    const w = new BinaryWriter();
+    w.writeFixedString("ジェイ", 7); // 3 bytes each: 7 fits two characters
+    w.writeFixedString("Zoë!", 3); // "Zo" + 2-byte ë does not fit
+    const r = new BinaryReader(w.toUint8Array());
+    expect(r.readFixedUtf8String(7)).toBe("ジェ");
+    expect(r.readFixedUtf8String(3)).toBe("Zo");
+  });
+});
