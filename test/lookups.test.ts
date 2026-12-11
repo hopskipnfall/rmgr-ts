@@ -13,6 +13,9 @@ import {
   getRemixSettingValueName,
   getStageName,
   GoodName,
+  getRecognizedRomByGoodName,
+  getRecognizedRomByMd5,
+  RECOGNIZED_ROMS,
   TEAM_COLOR_NAMES,
   TEAM_NAMES,
   teamColorForTeam,
@@ -831,5 +834,62 @@ describe("team lookups", () => {
     for (let team = 0; team <= 3; team++) {
       expect(TEAM_COLOR_NAMES[teamColorForTeam(team)!]).toBe(TEAM_NAMES[team]);
     }
+  });
+});
+
+describe("recognized ROM builds", () => {
+  it("lists the four builds the recorder recognizes, by canonical GoodName", () => {
+    expect(RECOGNIZED_ROMS.map((rom) => rom.goodName)).toEqual([
+      "SmashRemix2.0.1",
+      "Super Smash Bros. (U) [!]",
+      "Nintendo All-Star! Dairantou Smash Brothers (J) [!]",
+      "19XX TE 1.6",
+    ]);
+    for (const rom of RECOGNIZED_ROMS) {
+      expect(rom.md5).toMatch(/^[0-9a-f]{32}$/);
+    }
+    expect(new Set(RECOGNIZED_ROMS.map((rom) => rom.md5)).size).toBe(4);
+  });
+
+  it("looks a build up by MD5 in any case", () => {
+    expect(
+      getRecognizedRomByMd5("F7C52568A31AADF26E14DC2B6416B2ED")?.goodName,
+    ).toBe(GoodName.SuperSmashBros_U);
+    expect(
+      getRecognizedRomByMd5("2b2d6b295106c54216b7fc7a2f14346e")?.goodName,
+    ).toBe(GoodName.SmashRemix2_0_1);
+    expect(getRecognizedRomByMd5("00000000000000000000000000000000")).toBe(
+      undefined,
+    );
+  });
+
+  it("looks a build up by header goodName", () => {
+    expect(getRecognizedRomByGoodName(GoodName.Te19XX_1_6)?.description).toBe(
+      "19XXTE 1.6 (NA)",
+    );
+    // The prototype-only JP name is accepted by readers but not recognized.
+    expect(getRecognizedRomByGoodName(GoodName.Te19XXJ_1_1)).toBe(undefined);
+  });
+
+  it("labels stage 0x0E as Battlefield on 19XXTE and Duel Zone elsewhere", () => {
+    expect(getStageName(0x0e, { goodName: GoodName.Te19XX_1_6 })).toBe(
+      "Battlefield",
+    );
+    expect(
+      getStageName(0x0e, { goodName: GoodName.Te19XXJ_1_1, lang: "ja" }),
+    ).toBe("戦場");
+    expect(getStageName(0x0e, { goodName: GoodName.SuperSmashBros_U })).toBe(
+      "Duel Zone",
+    );
+    expect(getStageName(0x0e)).toBe("Duel Zone");
+  });
+
+  it("reflects the 19XXTE stage override in the per-game stageNames table", () => {
+    const te = getGameDefinitions(GoodName.Te19XX_1_6);
+    expect(te.stageNames.en[0x0e]).toBe("Battlefield");
+    expect(te.stageNames.ja[0x0e]).toBe("戦場");
+    expect(
+      getGameDefinitions(GoodName.SuperSmashBros_U).stageNames.en[0x0e],
+    ).toBe("Duel Zone");
   });
 });

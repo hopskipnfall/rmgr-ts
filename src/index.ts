@@ -62,6 +62,7 @@ export {
   ITKind,
   ItemLinkId,
   JP_ORIGINAL_12_IDS,
+  RECOGNIZED_ROMS,
   NA_ORIGINAL_12_IDS,
   StageId,
   STAGE_NAMES,
@@ -79,6 +80,8 @@ export {
   getCharacterName,
   getGameDefinitions,
   getItemKindName,
+  getRecognizedRomByGoodName,
+  getRecognizedRomByMd5,
   getRemixSettingValueName,
   getStageName,
   isAttackState,
@@ -131,6 +134,7 @@ export type {
   GameDefinitions,
   Language,
   LookupOptions,
+  RecognizedRom,
   RemixSettingField,
 } from "./lookups.js";
 
