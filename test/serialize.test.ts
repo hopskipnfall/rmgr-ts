@@ -5,7 +5,6 @@ import {
   GOOD_NAME_WIDTH,
   V7_HEADER_SIZE,
   SMASH_64_FAMILY,
-  SMASH_64_FAMILY_VERSION,
 } from "../src/constants.js";
 import { inflate } from "../src/compression.js";
 import { serializeReplay } from "../src/serialize.js";
@@ -14,6 +13,7 @@ import {
   makeCoreOnlyReplay,
   makeFrame,
   makeGameplaySettings,
+  makeMatchSettings,
   makePauseSpan,
   makePausedFrame,
   makeReplay,
@@ -612,7 +612,7 @@ describe("serializeReplay wire format", () => {
       smashV5Bytes.byteOffset,
       V7_HEADER_SIZE,
     );
-    expect(smashV5View.getUint16(0x05, true)).toBe(SMASH_64_FAMILY_VERSION);
+    expect(smashV5View.getUint16(0x05, true)).toBe(5);
 
     const smashV4Bytes = await serializeReplay(FIXTURE);
     const smashV4View = new DataView(
@@ -976,6 +976,58 @@ describe("serializeReplay wire format", () => {
     );
     expect(decompressed[0]).toBe(0x01); // EventPayloads
     expect(decompressed[1]).toBe(3); // MatchStart, InputFrame, MatchEnd only
+  });
+
+  it("writes backupErrorFlags as the 100th MatchSettings byte for familyVersion 6 and a 99-byte MatchSettings for familyVersion 5", async () => {
+    async function matchSettingsBytes(
+      backupErrorFlags: number | undefined,
+    ): Promise<{ familyVersion: number; declared: number; bytes: Uint8Array }> {
+      const file = await serializeReplay(
+        makeReplay({
+          matchSettings: makeMatchSettings({
+            sceneFrameCounter: 0x01020304,
+            itemToggles: 0n,
+            ...(backupErrorFlags === undefined ? {} : { backupErrorFlags }),
+          }),
+        }),
+      );
+      const header = new DataView(file.buffer, file.byteOffset, V7_HEADER_SIZE);
+      const compLen = header.getUint32(0x84, true);
+      const events = await inflate(
+        file.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compLen),
+      );
+      const view = new DataView(
+        events.buffer,
+        events.byteOffset,
+        events.byteLength,
+      );
+      const count = view.getUint8(1);
+      const sizes = new Map<number, number>();
+      for (let i = 0; i < count; i++) {
+        sizes.set(view.getUint8(2 + i * 3), view.getUint16(3 + i * 3, true));
+      }
+      const declared = sizes.get(0x08)!;
+      // Walk the stream: MatchSettings follows MatchStart (and the optional
+      // core events, none of which are present in this fixture).
+      let o = 2 + count * 3;
+      while (events[o] !== 0x08) o += 1 + sizes.get(events[o]!)!;
+      return {
+        familyVersion: header.getUint16(0x05, true),
+        declared,
+        bytes: events.subarray(o + 1, o + 1 + declared),
+      };
+    }
+
+    const v6 = await matchSettingsBytes(0x0a);
+    expect(v6.familyVersion).toBe(6);
+    expect(v6.declared).toBe(100);
+    expect(v6.bytes).toHaveLength(100);
+    expect(v6.bytes[0x63]).toBe(0x0a);
+
+    const v5 = await matchSettingsBytes(undefined);
+    expect(v5.familyVersion).toBe(5);
+    expect(v5.declared).toBe(99);
+    expect(v5.bytes).toHaveLength(99);
   });
 
   it("matches docs/RMGR_SPEC.md byte-for-byte for a familyVersion 5 fixture with SessionSettings, CheatCode, SaveData, MatchSettings (99 B), and RemixSettings (0x0F)", async () => {

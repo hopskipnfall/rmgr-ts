@@ -226,6 +226,16 @@ export interface MatchSettings {
    * Present from `smash64` family v5 (`docs/RMGR_SPEC.md` §5.1).
    */
   readonly itemToggles?: bigint;
+  /**
+   * Raw `gSCManagerBackupData.error_flags` byte (the game's anti-piracy flags),
+   * read when the file opens: `0x01` random knockback, `0x02` halved stick
+   * range, `0x04` forces Mario in 1P, `0x08` forces Peach's Castle in VS (see
+   * the `BACKUP_ERROR_*` constants). `deriveProcessedInput` needs bit `0x02`.
+   * `undefined` for files before `smash64` family v6, which did not record it
+   * (unknown, not `0`). A failed read is recorded as `0`. Present from
+   * `smash64` family v6 (`docs/RMGR_SPEC.md` §5.1, offset `0x63`).
+   */
+  readonly backupErrorFlags?: number;
 }
 
 /**
@@ -288,11 +298,14 @@ export interface RemixStageSettings {
 /**
  * Core event. Input-side data for one port, one frame.
  *
- * In `smash64` `familyVersion` 4, frames `<= 0` (pre-match countdown `-N..-1`
- * and "GO" frame `0`) record raw controller device state (`gSYControllerDevices`)
- * while ongoing frames `>= 1` record processed fighter inputs (`FTStruct->input.pl`).
- * In `familyVersion` <= 3 and core-only files, frames start at `0` and record
- * processed inputs (`docs/RMGR_SPEC.md` §4.2).
+ * From `smash64` `familyVersion` 6 (and for core-only files) every frame holds
+ * raw controller state (`gSYControllerDevices`). In `familyVersion` 4-5,
+ * frames `<= 0` (pre-match countdown `-N..-1` and "GO" frame `0`) are raw but
+ * ongoing frames `>= 1` hold the game's processed fighter input
+ * (`FTStruct->input.pl`; CPU ports carry AI output). In `familyVersion` <= 3,
+ * frames start at `0` and all hold processed input (`docs/RMGR_SPEC.md`
+ * §4.2). Use `inputKind` to tell which, and `deriveProcessedInput` to compute
+ * the processed value from a raw one.
  */
 export interface InputFrame {
   /**
@@ -806,7 +819,8 @@ export interface Replay {
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
  * `matchSettings`/`matchResult`) to write a `smash64`-family file:
- * - `familyVersion` 5 when v5 data (`hasRemixSettings: true`,
+ * - `familyVersion` 6 when `matchSettings.backupErrorFlags !== undefined`;
+ * - `familyVersion` 5 when no v6 data is present but v5 data (`hasRemixSettings: true`,
  *   `remixSettings` non-null, `matchSettings.sceneFrameCounter !== undefined`,
  *   or `matchSettings.itemToggles !== undefined`) is present;
  * - `familyVersion` 4 when no v5 data is present but v4 data

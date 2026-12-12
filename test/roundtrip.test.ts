@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   CHEAT_INDEX_NONE,
   RemixSettingsCaptureSource,
-  SMASH_64_FAMILY_VERSION,
   SaveDataKind,
   SaveSource,
 } from "../src/constants.js";
@@ -637,7 +636,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
 
     const parsed = await parseReplay(await serializeReplay(input));
 
-    expect(parsed.header.familyVersion).toBe(SMASH_64_FAMILY_VERSION);
+    expect(parsed.header.familyVersion).toBe(5);
     expect(parsed.hasPauseData).toBe(true);
     expect(parsed.hasCheatCodeData).toBe(true);
     expect(parsed.hasSaveData).toBe(true);
@@ -694,6 +693,83 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.remixSettings).toBeNull();
     expect(parsed.matchSettings?.sceneFrameCounter).toBe(0);
     expect(parsed.matchSettings?.itemToggles).toBe(0x0000_0000_000a_55aan);
+  });
+
+  it("round-trips a familyVersion 6 replay with backupErrorFlags (100-byte MatchSettings)", async () => {
+    for (const backupErrorFlags of [0, 0x02, 0x0f, 0xff]) {
+      const input = makeReplay({
+        matchSettings: makeMatchSettings({
+          sceneFrameCounter: 12,
+          itemToggles: 3n,
+          backupErrorFlags,
+        }),
+      });
+      const parsed = await parseReplay(await serializeReplay(input));
+      expect(parsed.header.familyVersion).toBe(6);
+      expect(parsed.hasPauseData).toBe(true);
+      expect(parsed.hasRemixSettings).toBe(true);
+      expect(parsed.matchSettings?.backupErrorFlags).toBe(backupErrorFlags);
+      expect(parsed.matchSettings?.sceneFrameCounter).toBe(12);
+      expect(parsed.matchSettings?.itemToggles).toBe(3n);
+    }
+  });
+
+  it("writes familyVersion 6 whenever backupErrorFlags is present, even without other v5 fields", async () => {
+    const parsed = await parseReplay(
+      await serializeReplay(
+        makeReplay({
+          matchSettings: makeMatchSettings({ backupErrorFlags: 0x02 }),
+        }),
+      ),
+    );
+    expect(parsed.header.familyVersion).toBe(6);
+    expect(parsed.matchSettings?.backupErrorFlags).toBe(0x02);
+    expect(parsed.matchSettings?.sceneFrameCounter).toBe(0);
+  });
+
+  it("keeps a familyVersion 5 replay at version 5 with backupErrorFlags undefined when re-serialized", async () => {
+    const v5 = await parseReplay(
+      await serializeReplay(
+        makeReplay({
+          matchSettings: makeMatchSettings({
+            sceneFrameCounter: 7,
+            itemToggles: 1n,
+          }),
+        }),
+      ),
+    );
+    expect(v5.header.familyVersion).toBe(5);
+    expect(v5.matchSettings?.backupErrorFlags).toBeUndefined();
+    const resaved = await parseReplay(
+      await serializeReplay({
+        fileId: v5.header.fileId,
+        gameFamily: v5.header.gameFamily,
+        goodName: v5.header.goodName,
+        clientName: v5.header.clientName,
+        recordedAtEpochMillis: v5.header.recordedAtEpochMillis,
+        matchStart: v5.matchStart,
+        matchSettings: v5.matchSettings,
+        frames: v5.frames,
+        hasRemixSettings: v5.hasRemixSettings,
+        matchEnd: v5.matchEnd,
+        matchResult: v5.matchResult,
+      }),
+    );
+    expect(resaved.header.familyVersion).toBe(5);
+    expect(resaved.matchSettings?.backupErrorFlags).toBeUndefined();
+    expect(resaved.matchSettings?.sceneFrameCounter).toBe(7);
+  });
+
+  it("rejects an out-of-range backupErrorFlags", async () => {
+    for (const backupErrorFlags of [-1, 256, 1.5]) {
+      await expect(
+        serializeReplay(
+          makeReplay({
+            matchSettings: makeMatchSettings({ backupErrorFlags }),
+          }),
+        ),
+      ).rejects.toThrow(/backupErrorFlags/);
+    }
   });
 
   it("round-trips core-only replays with modern SessionSettings (auto-declaring 0x0E) and legacy saveLoadingDisabled (without 0x0E)", async () => {

@@ -12,6 +12,8 @@ export {
   getSeatedPorts,
 } from "./query.js";
 export type { PortFrame } from "./query.js";
+export { deriveProcessedInput, inputKind } from "./input.js";
+export type { ControllerInput, InputKind } from "./input.js";
 
 export {
   REMIX_2_0_1_SRAM_REVISION,
@@ -32,6 +34,10 @@ export {
 } from "./fileId.js";
 
 export {
+  BACKUP_ERROR_FORCE_MARIO_1P,
+  BACKUP_ERROR_FORCE_PEACHS_CASTLE,
+  BACKUP_ERROR_HALF_STICK_RANGE,
+  BACKUP_ERROR_RANDOM_KNOCKBACK,
   ButtonBit,
   CHEAT_INDEX_NONE,
   EventCode,
@@ -43,6 +49,7 @@ export {
   MATCH_SETTINGS_SIZE_FAMILY_V3,
   MATCH_SETTINGS_SIZE_FAMILY_V4,
   MATCH_SETTINGS_SIZE_FAMILY_V5,
+  MATCH_SETTINGS_SIZE_FAMILY_V6,
   MIN_READABLE_FORMAT_VERSION,
   REMIX_SETTINGS_CHUNK_ELEMENTS,
   RemixCssDebugMenuItem,

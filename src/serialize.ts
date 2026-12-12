@@ -14,6 +14,7 @@ import {
   MAGIC,
   MATCH_SETTINGS_SIZE_FAMILY_V4,
   MATCH_SETTINGS_SIZE_FAMILY_V5,
+  MATCH_SETTINGS_SIZE_FAMILY_V6,
   PLAYER_NAME_WIDTH,
   REMIX_SETTINGS_CHUNK_ELEMENTS,
   SAVE_DATA_CHUNK_BYTES,
@@ -118,9 +119,11 @@ function writeEventPayloads(
       ],
       [
         EventCode.MatchSettings,
-        options.familyVersion >= 5
-          ? MATCH_SETTINGS_SIZE_FAMILY_V5
-          : MATCH_SETTINGS_SIZE_FAMILY_V4,
+        options.familyVersion >= 6
+          ? MATCH_SETTINGS_SIZE_FAMILY_V6
+          : options.familyVersion >= 5
+            ? MATCH_SETTINGS_SIZE_FAMILY_V5
+            : MATCH_SETTINGS_SIZE_FAMILY_V4,
       ],
       [EventCode.MatchResult, EVENT_PAYLOAD_SIZES[EventCode.MatchResult]],
       [EventCode.RngSeed, EVENT_PAYLOAD_SIZES[EventCode.RngSeed]],
@@ -403,6 +406,7 @@ function writeMatchSettings(
   w: BinaryWriter,
   settings: MatchSettings,
   includeV5Fields: boolean,
+  includeV6Fields: boolean,
 ): void {
   w.writeU8(EventCode.MatchSettings);
   w.writeU8(settings.stageId);
@@ -487,6 +491,19 @@ function writeMatchSettings(
     }
     w.writeU32(sceneFrameCounter);
     w.writeBigU64(itemToggles);
+  }
+  if (includeV6Fields) {
+    const backupErrorFlags = settings.backupErrorFlags ?? 0;
+    if (
+      !Number.isInteger(backupErrorFlags) ||
+      backupErrorFlags < 0 ||
+      backupErrorFlags > 0xff
+    ) {
+      throw new RangeError(
+        `invalid MatchSettings.backupErrorFlags (${backupErrorFlags}): must be an integer in 0..255`,
+      );
+    }
+    w.writeU8(backupErrorFlags);
   }
 }
 
@@ -685,9 +702,10 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
  * `matchResult` to write a `smash64` family file:
- * - `familyVersion` is written as `SMASH_64_FAMILY_VERSION` (`5`, declaring
- *   `PauseFrame` `0x0D` and `RemixSettings` `0x0F`, and writing the 99-byte
- *   `MatchSettings`) when the replay carries v5 data (`hasRemixSettings:
+ * - `familyVersion` is written as `SMASH_64_FAMILY_VERSION` (`6`, writing the
+ *   100-byte `MatchSettings`) when `matchSettings.backupErrorFlags` is set;
+ * - `5` (declaring `PauseFrame` `0x0D` and `RemixSettings` `0x0F`, and
+ *   writing the 99-byte `MatchSettings`) when the replay carries v5 data (`hasRemixSettings:
  *   true`, non-null `remixSettings`, `matchSettings.sceneFrameCounter`, or
  *   `matchSettings.itemToggles`);
  * - `4` (declaring `PauseFrame` `0x0D` and writing the 87-byte
@@ -826,14 +844,17 @@ export async function serializeReplay(
     replay.remixSettings !== undefined && replay.remixSettings !== null;
   const hasV5MatchSettings =
     replay.matchSettings?.sceneFrameCounter !== undefined ||
-    replay.matchSettings?.itemToggles !== undefined;
+    replay.matchSettings?.itemToggles !== undefined ||
+    replay.matchSettings?.backupErrorFlags !== undefined;
+  const hasV6Data =
+    isSmash64 && replay.matchSettings?.backupErrorFlags !== undefined;
   if (
     isSmash64 &&
     replay.hasRemixSettings === false &&
     (hasRemixSettingsObj || hasV5MatchSettings)
   ) {
     throw new Error(
-      "cannot set hasRemixSettings to false when v5-only data (remixSettings, sceneFrameCounter, or itemToggles) is present",
+      "cannot set hasRemixSettings to false when v5-only data (remixSettings, sceneFrameCounter, itemToggles, or backupErrorFlags) is present",
     );
   }
 
@@ -863,11 +884,13 @@ export async function serializeReplay(
 
   const familyVersion = !isSmash64
     ? 0
-    : hasV5Data
+    : hasV6Data
       ? SMASH_64_FAMILY_VERSION
-      : hasV4Data
-        ? 4
-        : 3;
+      : hasV5Data
+        ? 5
+        : hasV4Data
+          ? 4
+          : 3;
 
   if (isSmash64 && replay.pauses) {
     const seenAfterFrames = new Set<number>();
@@ -905,7 +928,12 @@ export async function serializeReplay(
     writeSaveDataGroup(eventStream, group);
   }
   if (isSmash64 && replay.matchSettings) {
-    writeMatchSettings(eventStream, replay.matchSettings, familyVersion >= 5);
+    writeMatchSettings(
+      eventStream,
+      replay.matchSettings,
+      familyVersion >= 5,
+      familyVersion >= 6,
+    );
   }
   if (isSmash64 && replay.remixSettings) {
     writeRemixSettings(eventStream, replay.remixSettings);
