@@ -5,7 +5,7 @@ import { deflate, inflate } from "../src/compression.js";
 import {
   CLIENT_NAME_WIDTH,
   EventCode,
-  FORMAT_VERSION,
+  V6_FORMAT_VERSION,
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
@@ -17,6 +17,7 @@ import {
   SaveDataKind,
   SaveSource,
   V5_HEADER_SIZE,
+  V7_HEADER_SIZE,
 } from "../src/constants.js";
 import { ReplayParseError, parseReplay } from "../src/parse.js";
 import { getSaveData } from "../src/query.js";
@@ -44,7 +45,7 @@ async function buildRawFile(
   const compressed = await deflate(eventBytes);
   const header = new BinaryWriter();
   header.writeBytes(new TextEncoder().encode(MAGIC));
-  header.writeU8(FORMAT_VERSION);
+  header.writeU8(V6_FORMAT_VERSION);
   header.writeU16(
     options.familyVersion ?? (gameFamily === "" ? 0 : SMASH_64_FAMILY_VERSION),
   );
@@ -105,7 +106,7 @@ async function realMatchStartBytes(): Promise<Uint8Array> {
     true,
   );
   const eventBytes = await inflate(
-    full.subarray(HEADER_SIZE, HEADER_SIZE + compressedLength),
+    full.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compressedLength),
   );
   const entryCount = eventBytes[1]!;
   const matchStartStart = 2 + entryCount * 3;
@@ -129,10 +130,10 @@ describe("parseReplay error handling", () => {
     );
 
     const bytesNew = await serializeReplay(makeReplay());
-    bytesNew[4] = 7; // version byte - unknown future format
+    bytesNew[4] = 8; // version byte - unknown future format
     await expect(parseReplay(bytesNew)).rejects.toThrow(ReplayParseError);
     await expect(parseReplay(bytesNew)).rejects.toThrow(
-      /unsupported format version 7/,
+      /unsupported format version 8/,
     );
   });
 
@@ -149,12 +150,12 @@ describe("parseReplay error handling", () => {
     );
 
     const v6 = await serializeReplay(makeReplay());
-    await expect(parseReplay(v6.subarray(0, HEADER_SIZE - 1))).rejects.toThrow(
-      ReplayParseError,
-    );
-    await expect(parseReplay(v6.subarray(0, HEADER_SIZE - 1))).rejects.toThrow(
-      /truncated/i,
-    );
+    await expect(
+      parseReplay(v6.subarray(0, V7_HEADER_SIZE - 1)),
+    ).rejects.toThrow(ReplayParseError);
+    await expect(
+      parseReplay(v6.subarray(0, V7_HEADER_SIZE - 1)),
+    ).rejects.toThrow(/truncated/i);
 
     const v5Truncated = new Uint8Array(V5_HEADER_SIZE - 1);
     v5Truncated.set(new TextEncoder().encode(MAGIC), 0);
@@ -481,7 +482,7 @@ describe("parseReplay legacy v5 compatibility", () => {
       true,
     );
     const eventBytes = await inflate(
-      v6.subarray(HEADER_SIZE, HEADER_SIZE + compressedLength),
+      v6.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compressedLength),
     );
 
     const v5Bytes = await buildV5RawFile(eventBytes, SMASH_64_FAMILY, 3);
@@ -668,13 +669,13 @@ describe("parseReplay legacy v5 compatibility", () => {
     // Corrupt deflate bytes
     const valid = await serializeReplay(makeReplay());
     const corrupt = new Uint8Array(valid);
-    corrupt.fill(0xff, HEADER_SIZE);
+    corrupt.fill(0xff, V7_HEADER_SIZE);
     await expect(parseReplay(corrupt)).rejects.toThrow(ReplayParseError);
 
     // Empty stream (compressedLength === 0, uncompressedLength === 0)
     const emptyHeader = new BinaryWriter();
     emptyHeader.writeBytes(new TextEncoder().encode(MAGIC));
-    emptyHeader.writeU8(FORMAT_VERSION);
+    emptyHeader.writeU8(V6_FORMAT_VERSION);
     emptyHeader.writeU16(0);
     emptyHeader.writeU8(0);
     emptyHeader.writeFixedString("", GAME_FAMILY_WIDTH);

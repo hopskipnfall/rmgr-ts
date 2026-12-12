@@ -3,7 +3,7 @@ import {
   CLIENT_NAME_WIDTH,
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
-  HEADER_SIZE,
+  V7_HEADER_SIZE,
   SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
 } from "../src/constants.js";
@@ -339,7 +339,10 @@ function buildExpectedEventBytes(): Uint8Array {
   return bytes;
 }
 
+const FIXTURE_FILE_ID = "123e4567-e89b-42d3-a456-426614174000";
+
 const FIXTURE: SerializableReplay = {
+  fileId: FIXTURE_FILE_ID,
   gameFamily: SMASH_64_FAMILY,
   goodName: FIXTURE_GOOD_NAME,
   clientName: FIXTURE_CLIENT_NAME,
@@ -538,17 +541,17 @@ const FIXTURE: SerializableReplay = {
 };
 
 describe("serializeReplay wire format", () => {
-  it("header and event stream match docs/RMGR_SPEC.md (v6) byte-for-byte for a fully-known fixture", async () => {
+  it("header and event stream match docs/RMGR_SPEC.md (v7) byte-for-byte for a fully-known fixture", async () => {
     const actual = await serializeReplay(FIXTURE);
-    expect(actual.byteLength).toBeGreaterThan(HEADER_SIZE);
+    expect(actual.byteLength).toBeGreaterThan(V7_HEADER_SIZE);
 
-    const header = actual.subarray(0, HEADER_SIZE);
-    const view = new DataView(actual.buffer, actual.byteOffset, HEADER_SIZE);
+    const header = actual.subarray(0, V7_HEADER_SIZE);
+    const view = new DataView(actual.buffer, actual.byteOffset, V7_HEADER_SIZE);
 
     expect(new TextDecoder("ascii").decode(header.subarray(0x00, 0x04))).toBe(
       "RMGR",
     );
-    expect(view.getUint8(0x04)).toBe(6); // version
+    expect(view.getUint8(0x04)).toBe(7); // version
     expect(view.getUint16(0x05, true)).toBe(FIXTURE_FAMILY_VERSION); // familyVersion
     expect(view.getUint8(0x07)).toBe(0); // reserved
     expect(
@@ -571,21 +574,26 @@ describe("serializeReplay wire format", () => {
     );
     const uncompressedLength = view.getUint32(0x80, true);
     const compressedLength = view.getUint32(0x84, true);
-    expect(compressedLength).toBe(actual.byteLength - HEADER_SIZE);
+    expect(compressedLength).toBe(actual.byteLength - V7_HEADER_SIZE);
+    // fileId: the 16 raw bytes of the UUID string, in string order.
+    expect(Array.from(header.subarray(0x88, 0x98))).toEqual([
+      0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x42, 0xd3, 0xa4, 0x56, 0x42, 0x66,
+      0x14, 0x17, 0x40, 0x00,
+    ]);
 
     const expectedEventBytes = buildExpectedEventBytes();
     expect(uncompressedLength).toBe(expectedEventBytes.byteLength);
 
     const decompressed = await inflate(
-      actual.subarray(HEADER_SIZE, HEADER_SIZE + compressedLength),
+      actual.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compressedLength),
     );
     expect(decompressed).toEqual(expectedEventBytes);
   });
 
-  it("header is exactly HEADER_SIZE (136) bytes", async () => {
+  it("header is exactly V7_HEADER_SIZE (152) bytes", async () => {
     const bytes = await serializeReplay(FIXTURE);
-    expect(HEADER_SIZE).toBe(136);
-    expect(bytes.byteLength).toBeGreaterThan(HEADER_SIZE);
+    expect(V7_HEADER_SIZE).toBe(152);
+    expect(bytes.byteLength).toBeGreaterThan(V7_HEADER_SIZE);
   });
 
   it("writes familyVersion 5 for smash64 with v5 data, 4 for v4 data, 3 without v4/v5 data, and 0 for core-only files", async () => {
@@ -602,7 +610,7 @@ describe("serializeReplay wire format", () => {
     const smashV5View = new DataView(
       smashV5Bytes.buffer,
       smashV5Bytes.byteOffset,
-      HEADER_SIZE,
+      V7_HEADER_SIZE,
     );
     expect(smashV5View.getUint16(0x05, true)).toBe(SMASH_64_FAMILY_VERSION);
 
@@ -610,7 +618,7 @@ describe("serializeReplay wire format", () => {
     const smashV4View = new DataView(
       smashV4Bytes.buffer,
       smashV4Bytes.byteOffset,
-      HEADER_SIZE,
+      V7_HEADER_SIZE,
     );
     expect(smashV4View.getUint16(0x05, true)).toBe(4);
 
@@ -618,12 +626,12 @@ describe("serializeReplay wire format", () => {
     const smashV3View = new DataView(
       smashV3Bytes.buffer,
       smashV3Bytes.byteOffset,
-      HEADER_SIZE,
+      V7_HEADER_SIZE,
     );
     expect(smashV3View.getUint16(0x05, true)).toBe(3);
     const v3CompLen = smashV3View.getUint32(0x84, true);
     const v3Events = await inflate(
-      smashV3Bytes.subarray(HEADER_SIZE, HEADER_SIZE + v3CompLen),
+      smashV3Bytes.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + v3CompLen),
     );
     expect(v3Events[0]).toBe(0x01); // EventPayloads
     expect(v3Events[1]).toBe(9); // 3 core + 6 smash64 v3 (no 0x0D PauseFrame)
@@ -632,7 +640,7 @@ describe("serializeReplay wire format", () => {
     const coreView = new DataView(
       coreBytes.buffer,
       coreBytes.byteOffset,
-      HEADER_SIZE,
+      V7_HEADER_SIZE,
     );
     expect(coreView.getUint16(0x05, true)).toBe(0);
   });
@@ -961,10 +969,10 @@ describe("serializeReplay wire format", () => {
     const clientSlice = bytes.subarray(0x58, 0x58 + CLIENT_NAME_WIDTH);
     expect(clientSlice.every((b) => b === 0)).toBe(true);
 
-    const view = new DataView(bytes.buffer, bytes.byteOffset, HEADER_SIZE);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, V7_HEADER_SIZE);
     const compressedLength = view.getUint32(0x84, true);
     const decompressed = await inflate(
-      bytes.subarray(HEADER_SIZE, HEADER_SIZE + compressedLength),
+      bytes.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compressedLength),
     );
     expect(decompressed[0]).toBe(0x01); // EventPayloads
     expect(decompressed[1]).toBe(3); // MatchStart, InputFrame, MatchEnd only
@@ -1022,12 +1030,12 @@ describe("serializeReplay wire format", () => {
     const headerView = new DataView(
       actual.buffer,
       actual.byteOffset,
-      HEADER_SIZE,
+      V7_HEADER_SIZE,
     );
     expect(headerView.getUint16(0x05, true)).toBe(5);
     const compLen = headerView.getUint32(0x84, true);
     const decompressed = await inflate(
-      actual.subarray(HEADER_SIZE, HEADER_SIZE + compLen),
+      actual.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compLen),
     );
 
     // Independently construct expected bytes using DataView from spec offsets
@@ -1369,10 +1377,10 @@ describe("serializeReplay wire format", () => {
     const readDeclaredCodes = async (
       bytes: Uint8Array,
     ): Promise<Set<number>> => {
-      const hv = new DataView(bytes.buffer, bytes.byteOffset, HEADER_SIZE);
+      const hv = new DataView(bytes.buffer, bytes.byteOffset, V7_HEADER_SIZE);
       const compLen = hv.getUint32(0x84, true);
       const ev = await inflate(
-        bytes.subarray(HEADER_SIZE, HEADER_SIZE + compLen),
+        bytes.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compLen),
       );
       const count = ev[1]!;
       const codes = new Set<number>();

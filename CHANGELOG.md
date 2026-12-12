@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+### Added
+
+- **`.rmgr` container format version 7** (see `docs/RMGR_SPEC.md` §3.1 and §6 in the RMG-K repository). The header grows from 136 to 152 bytes with a 16-byte `fileId` at offset `0x88`: a random RFC 4122 version-4 UUID. `parseReplay` reads version 5, 6 and 7 files, choosing the header size from `version`, and still rejects any other version.
+- `ReplayHeader.fileId: string | null`: the id as a canonical lowercase hyphenated UUID string, `null` for version 5 and 6 files.
+- `SerializableReplay.fileId?: string | null`: a string is preserved in a version 7 file, `null` writes a version 6 file without an id, and omitting it writes version 7 with a newly generated id. Metadata-editing tools should pass `header.fileId` back to keep a file's identity.
+- `generateFileId()`, `formatFileId()`, `fileIdToBytes()`, `FILE_ID_WIDTH` and `V6_FORMAT_VERSION` exports.
+
+### Changed
+
+- `FORMAT_VERSION` is now `7`, and `serializeReplay` writes version 7 unless `fileId` is `null`. `ReplayHeader` has a new required `fileId` field, so code that constructs a `ReplayHeader` by hand must add it.
+
 ## 1.1.0
 
 ### Added

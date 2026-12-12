@@ -4,23 +4,32 @@ import type { GameEndReason, HandicapMode, SlotType } from "./types.js";
 export const MAGIC = "RMGR";
 
 /**
- * The format version `serializeReplay` writes, and the newest version
+ * The newest format version, which `serializeReplay` writes by default and
  * `parseReplay` reads. `docs/RMGR_SPEC.md` (in the RMG-K repository) is the
  * authoritative byte-layout reference.
  */
-export const FORMAT_VERSION = 6;
+export const FORMAT_VERSION = 7;
+
+/**
+ * The previous format version (no `fileId`). `parseReplay` reads it, and
+ * `serializeReplay` writes it when given `fileId: null`.
+ */
+export const V6_FORMAT_VERSION = 6;
 
 /**
  * The oldest format version `parseReplay` still reads. Version 5 uses the
  * same compressed event stream as version 6 with a narrower 108-byte header
  * (`recorderSchemaVersion` instead of `familyVersion`/`clientName`), so
- * existing v5 recordings remain readable alongside v6. Versions 4 and earlier
+ * existing v5 recordings remain readable alongside v6 and v7. Versions 4 and earlier
  * are not supported.
  */
 export const MIN_READABLE_FORMAT_VERSION = 5;
 
 /** Fixed size of the v6 file header, in bytes. */
 export const HEADER_SIZE = 136;
+
+/** Fixed size of the v7 file header (the v6 header plus a 16-byte `fileId`), in bytes. */
+export const V7_HEADER_SIZE = 152;
 
 /** Fixed size of the legacy v5 file header, in bytes. */
 export const V5_HEADER_SIZE = 108;
