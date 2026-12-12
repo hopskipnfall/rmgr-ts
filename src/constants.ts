@@ -53,7 +53,7 @@ export const SMASH_64_FAMILY = "smash64";
  * Highest `ReplayHeader.familyVersion` this package reads and writes for
  * `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5).
  */
-export const SMASH_64_FAMILY_VERSION = 5;
+export const SMASH_64_FAMILY_VERSION = 6;
 
 export const EventCode = {
   EventPayloads: 0x01,
@@ -167,6 +167,24 @@ export const MATCH_SETTINGS_SIZE_FAMILY_V4 = 87;
  * `itemToggles`.
  */
 export const MATCH_SETTINGS_SIZE_FAMILY_V5 = 99;
+
+/**
+ * `MatchSettings`'s full payload size in `smash64` family v6, ending after
+ * `backupErrorFlags`.
+ */
+export const MATCH_SETTINGS_SIZE_FAMILY_V6 = 100;
+
+/** `MatchSettings.backupErrorFlags` bit: random knockback. */
+export const BACKUP_ERROR_RANDOM_KNOCKBACK = 0x01;
+/**
+ * `MatchSettings.backupErrorFlags` bit: halved stick range
+ * (`LBBACKUP_ERROR_HALFSTICKRANGE`), which `deriveProcessedInput` applies.
+ */
+export const BACKUP_ERROR_HALF_STICK_RANGE = 0x02;
+/** `MatchSettings.backupErrorFlags` bit: forces Mario in 1P. */
+export const BACKUP_ERROR_FORCE_MARIO_1P = 0x04;
+/** `MatchSettings.backupErrorFlags` bit: forces Peach's Castle in VS. */
+export const BACKUP_ERROR_FORCE_PEACHS_CASTLE = 0x08;
 
 /** `CheatCode.cheatIndex` sentinel meaning "no cheats from this frame on" (§4.5). */
 export const CHEAT_INDEX_NONE = 0xffff;

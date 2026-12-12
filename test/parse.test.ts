@@ -1648,6 +1648,8 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(parsed.header.familyVersion).toBe(5);
     expect(parsed.header.gameFamily).toBe(SMASH_64_FAMILY);
     expect(parsed.header.goodName).toBe("SmashRemix2.0.1");
+    // A 99-byte (familyVersion 5) MatchSettings has no backupErrorFlags.
+    expect(parsed.matchSettings?.backupErrorFlags).toBeUndefined();
     expect(parsed.header.clientName).toBe("RMG-K test-fixture");
     expect(parsed.matchStart.playerNames).toEqual(["Alice", "Bob", "", ""]);
 

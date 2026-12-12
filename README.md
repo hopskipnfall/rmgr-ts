@@ -166,12 +166,17 @@ for the mirror-image reason `parseReplay` is — compression via
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
 write a `smash64` family file:
 
-- `familyVersion` is written as `5` (`SMASH_64_FAMILY_VERSION`, the highest
-  `familyVersion` this package reads and writes) with `PauseFrame` `0x0D` and
+- `familyVersion` is written as `6` (`SMASH_64_FAMILY_VERSION`, the highest
+  `familyVersion` this package reads and writes) with the 100-byte
+  `MatchSettings` layout (a trailing `backupErrorFlags` byte) when
+  `matchSettings.backupErrorFlags` is set. Pass `parsed.matchSettings`
+  through unchanged when re-saving.
+- `familyVersion` is written as `5` with `PauseFrame` `0x0D` and
   `RemixSettings` `0x0F` declared and the 99-byte `MatchSettings` layout
-  (`sceneFrameCounter` + `itemToggles`) when the replay carries v5 data —
-  `hasRemixSettings: true`, non-null `remixSettings`,
-  `matchSettings.sceneFrameCounter`, or `matchSettings.itemToggles`.
+  (`sceneFrameCounter` + `itemToggles`) when no `backupErrorFlags` is set but
+  the replay carries v5 data — `hasRemixSettings: true`, non-null
+  `remixSettings`, `matchSettings.sceneFrameCounter`, or
+  `matchSettings.itemToggles`.
 - `familyVersion` is written as `4` with `PauseFrame` `0x0D` declared and the
   87-byte `MatchSettings` layout when no v5 data is present but v4 data
   (`hasPauseData: true`, `countdownFrames`, `pauses`, or
@@ -304,6 +309,36 @@ files (vanilla NA/JP, 19XXTE) declare `0x0F` (`hasRemixSettings: true`) with
 zero events (`remixSettings: null`). `getFrame` is O(n); prefer iterating
 `replay.frames` directly in a hot loop over the whole file.
 
+#### Raw vs processed input (`familyVersion` 6)
+
+From `smash64` `familyVersion` 6, every `InputFrame` (countdown, GO and ongoing
+frames, for every seated port) holds the **raw** controller state
+(`gSYControllerDevices`). In `familyVersion` 4-5, frames `<= 0` are raw but
+ongoing frames (`>= 1`) hold the game's **processed** fighter input (`R` also
+sets `A|Z`, the stick is clamped to +-80 and halved under an anti-piracy flag,
+and CPU ports carry AI output); in `familyVersion` <= 3 every frame is
+processed. CPU AI input is no longer recorded from v6 (a CPU port records its
+pad, normally neutral). `docs/RMGR_SPEC.md` §4.2 has the details.
+
+- `inputKind(replay, frame): "raw" | "processed"` returns which
+  representation the `InputFrame`s at `frame` (negative = countdown) hold.
+  Non-`smash64` files are `"raw"`.
+- `deriveProcessedInput(raw, backupErrorFlags = 0)` takes `{ buttons, stickX,
+stickY }` and returns the processed human input: `R` also sets `A|Z`, each
+  axis is clamped to `[-80, 80]`, then, if `backupErrorFlags & 0x02`
+  (`BACKUP_ERROR_HALF_STICK_RANGE`), halved toward zero. Pass
+  `replay.matchSettings?.backupErrorFlags`. It does **not** model
+  control-locked frames (the game's processed input is zero or frozen then,
+  including the whole countdown and frame `0`), Smash Remix `DpadFunctions`
+  macros, or CPU ports. Remix `InputDelay` is already baked into the recorded
+  raw value (a press is recorded `InputDelay` frames after the physical
+  press), and `DpadControl` / Single Button Mode have already rewritten it.
+- `MatchSettings.backupErrorFlags` (`number | undefined`) is the raw
+  `gSCManagerBackupData.error_flags` byte: `0x01` random knockback, `0x02`
+  half stick range, `0x04` forces Mario in 1P, `0x08` forces Peach's Castle
+  (`BACKUP_ERROR_*` constants). `undefined` for `familyVersion` <= 5 files,
+  where it was not recorded (unknown, not `0`).
+
 ### Types
 
 All the shapes below live in `src/types.ts` and are exported from the
@@ -323,8 +358,8 @@ replace it.
 - Core: `MatchStart`, `SessionSettings` (`0x0A`), `CheatCode` (`0x0B`),
   `SaveDataGroup` (`0x0E`), `InputFrame`, `MatchEnd`.
 - `smash64`-family extension (present only when recognized): `MatchSettings`
-  (with `RemixGameplaySettings`, `RemixStageSettings`, `sceneFrameCounter`, and
-  `itemToggles`), `RemixSettingsData` / `RemixCssDebugMenu` /
+  (with `RemixGameplaySettings`, `RemixStageSettings`, `sceneFrameCounter`,
+  `itemToggles`, and `backupErrorFlags`), `RemixSettingsData` / `RemixCssDebugMenu` /
   `RemixModeGlobals` (`0x0F`), `StateFrame`, `ItemUpdate`, `PauseFrame`,
   `PausedFrame`, `PauseSpan`, `MatchResult`.
 - `Frame`, `FramePortData` (`input` always, `state` only for a recognized

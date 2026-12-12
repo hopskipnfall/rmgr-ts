@@ -14,6 +14,7 @@ import {
   MATCH_SETTINGS_SIZE_FAMILY_V2,
   MATCH_SETTINGS_SIZE_FAMILY_V3,
   MATCH_SETTINGS_SIZE_FAMILY_V5,
+  MATCH_SETTINGS_SIZE_FAMILY_V6,
   MIN_READABLE_FORMAT_VERSION,
   PLAYER_NAME_WIDTH,
   REMIX_SETTINGS_CHUNK_ELEMENTS,
@@ -267,7 +268,8 @@ function parseRemixSettingsChunk(reader: BinaryReader): RawRemixSettingsChunk {
  * `declaredSize` is this file's own EventPayloads size for MatchSettings:
  * trailing fields added across schema 3 / family v1 (75 bytes: rngSeed +
  * Remix toggles), family v2 (76 bytes: teamAttack), family v3/v4 (87 bytes:
- * sceneSeed*), and family v5 (99 bytes: sceneFrameCounter + itemToggles) are
+ * sceneSeed*), and family v5 (99 bytes: sceneFrameCounter + itemToggles), and family v6 (100
+ * bytes: backupErrorFlags) are
  * only read when `declaredSize` includes them, so older files parse without
  * inventing absent fields.
  */
@@ -382,11 +384,15 @@ function parseMatchSettings(
 
   const sceneFrameCounter = reader.readU32();
   const itemToggles = reader.readBigU64();
-  return {
+  const withV5Fields: MatchSettings = {
     ...withSceneSeed,
     sceneFrameCounter,
     itemToggles,
   };
+  if (declaredSize < MATCH_SETTINGS_SIZE_FAMILY_V6) return withV5Fields;
+
+  const backupErrorFlags = reader.readU8();
+  return { ...withV5Fields, backupErrorFlags };
 }
 
 function parseInputFrame(reader: BinaryReader): InputFrame {
