@@ -67,10 +67,11 @@ export function inputKind(replay: Replay, frame: number): InputKind {
  * Not modeled:
  * - control-locked frames: a fighter with `is_control_disable` (the whole
  *   pre-match countdown and frame `0`, and other lock states) does not update
- *   its input, so the game's processed input there is zero or frozen;
- * - Smash Remix `DpadFunctions` macros, which add fighter input from D-pad
- *   presses after the raw pad is read;
- * - CPU ports, whose input is the AI's and is not recorded in familyVersion 6.
+ *   its input, so the game's processed input there is zero or frozen.
+ *
+ * CPU ports: familyVersion 6 records the port's pad (normally neutral), not
+ * the AI's output; the fighter's input comes from `ftComputerProcessAll`, so
+ * this derivation does not apply.
  *
  * Smash Remix's `InputDelay` is already baked into the recorded raw value
  * (the press happened `InputDelay` frames earlier), and `DpadControl` and

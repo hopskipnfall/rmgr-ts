@@ -351,8 +351,9 @@ pad, normally neutral). `docs/RMGR_SPEC.md` §4.2 has the details.
   game's tap/release masks accumulate during hitlag, so frame differences of
   derived holds are not exact there. It does **not** model
   control-locked frames (the game's processed input is zero or frozen then,
-  including the whole countdown and frame `0`), Smash Remix `DpadFunctions`
-  macros, or CPU ports. Remix `InputDelay` is already baked into the recorded
+  including the whole countdown and frame `0`). It does not apply to CPU
+  ports: familyVersion 6 records the port's pad (normally neutral), not the
+  AI's output, and the fighter's input comes from `ftComputerProcessAll`. Remix `InputDelay` is already baked into the recorded
   raw value (a press is recorded `InputDelay` frames after the physical
   press), and `DpadControl` / Single Button Mode have already rewritten it.
 - `MatchSettings.backupErrorFlags` (`number | undefined`) is the raw

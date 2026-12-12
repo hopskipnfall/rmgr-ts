@@ -205,7 +205,7 @@ describe("SerializableReplay.inputKind", () => {
         matchStart: makeReplay().matchStart,
         frames: [],
         matchEnd: makeReplay().matchEnd,
-        inputKind: "raw",
+        inputKind: "cooked" as unknown as "raw",
       }),
     );
     expect(parsed.header.familyVersion).toBe(0);

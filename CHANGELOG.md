@@ -10,13 +10,15 @@
 ### Fixed
 
 - Documentation: `deriveProcessedInput` is valid only when the port's Remix `DpadControl` and `DpadFunctions` are `0`, and tap/release masks accumulate during hitlag; `familyVersion` above 6 is assumed raw; corrected the `hasRemixSettings` and `backupErrorFlags` error and JSDoc text for `familyVersion` 6 / 100 bytes.
+- Clarification of 2.1.0: files of `familyVersion` 3 to 5 re-save as the same `familyVersion` unless they gain `backupErrorFlags` (or `inputKind: "raw"`), which labels them version 6.
+- `deriveProcessedInput` does not apply to CPU ports: `familyVersion` 6 records the port's pad, not the AI's output.
 - Note: 2.0.x parses `familyVersion` 6 files but re-saves them as `familyVersion` 5, mislabelling raw input as processed. Upgrade to 2.1 or later.
 
 ## 2.1.0
 
 ### Added
 
-- **`smash64` `familyVersion` 6 support** (see `docs/RMGR_SPEC.md` §4.2, §5.1 and §6 in the RMG-K repository). Bumped `SMASH_64_FAMILY_VERSION` to `6`. Files of `familyVersion` 3 to 5 still read, and re-save as the same `familyVersion` unless they gain `backupErrorFlags`.
+- **`smash64` `familyVersion` 6 support** (see `docs/RMGR_SPEC.md` §4.2, §5.1 and §6 in the RMG-K repository). Bumped `SMASH_64_FAMILY_VERSION` to `6`. Files of `familyVersion` 3 to 5 still read and re-save unchanged.
 - `MatchSettings.backupErrorFlags`: the trailing `u8` at offset `0x63` (100-byte `MatchSettings`), the raw `gSCManagerBackupData.error_flags`. `undefined` for files before `familyVersion` 6. `serializeReplay` writes `familyVersion` 6 when it is set, and a replay without it keeps its earlier version. New `MATCH_SETTINGS_SIZE_FAMILY_V6` and `BACKUP_ERROR_*` constants.
 - `inputKind(replay, frame)` returns `"raw"` or `"processed"` for the `InputFrame`s at a frame. From `familyVersion` 6 every `InputFrame` holds raw controller state; in `familyVersion` 4 to 5 only `frame <= 0` is raw, and in `familyVersion` <= 3 every frame is processed. CPU AI input is no longer recorded from version 6.
 - `deriveProcessedInput(raw, backupErrorFlags)` derives the game's processed human input from a raw one (`R` also sets `A|Z`, stick clamped to +-80, halved toward zero under `backupErrorFlags & 0x02`). It does not model control-locked frames, Remix `DpadFunctions`, or CPU ports.

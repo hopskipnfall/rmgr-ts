@@ -853,6 +853,7 @@ export async function serializeReplay(
   const hasRemixSettingsObj =
     replay.remixSettings !== undefined && replay.remixSettings !== null;
   if (
+    isSmash64 &&
     replay.inputKind !== undefined &&
     replay.inputKind !== "raw" &&
     replay.inputKind !== "processed"
