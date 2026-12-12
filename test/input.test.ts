@@ -82,7 +82,7 @@ describe("deriveProcessedInput", () => {
       [-79, -79],
     ];
     for (const [input, expected] of cases) {
-      const out = deriveProcessedInput(raw(0, input, 0 - input));
+      const out = deriveProcessedInput(raw(0, input, Math.min(127, 0 - input)));
       expect(out.stickX).toBe(expected);
       expect(out.stickY).toBe(0 - expected);
     }
@@ -120,5 +120,25 @@ describe("deriveProcessedInput", () => {
     const input = raw(ButtonBit.R, 120, -120);
     deriveProcessedInput(input, 0x02);
     expect(input).toEqual(raw(ButtonBit.R, 120, -120));
+  });
+});
+
+describe("deriveProcessedInput validation", () => {
+  it("throws RangeError for non-integer or out-of-s8-range sticks and bad flags", () => {
+    expect(() =>
+      deriveProcessedInput({ buttons: 0, stickX: 128, stickY: 0 }),
+    ).toThrow(RangeError);
+    expect(() =>
+      deriveProcessedInput({ buttons: 0, stickX: 0, stickY: -129 }),
+    ).toThrow(RangeError);
+    expect(() =>
+      deriveProcessedInput({ buttons: 0, stickX: 1.5, stickY: 0 }),
+    ).toThrow(RangeError);
+    expect(() =>
+      deriveProcessedInput({ buttons: 0, stickX: 0, stickY: 0 }, 256),
+    ).toThrow(RangeError);
+    expect(
+      deriveProcessedInput({ buttons: 0, stickX: -128, stickY: 127 }),
+    ).toEqual({ buttons: 0, stickX: -80, stickY: 80 });
   });
 });

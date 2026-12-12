@@ -1,10 +1,22 @@
 # Changelog
 
+## 2.1.1
+
+### Added
+
+- `SerializableReplay.inputKind` (`"raw" | "processed"`, optional). `"raw"` writes `smash64` `familyVersion` 6 and writes `matchSettings.backupErrorFlags ?? 0` (`0` when unknown); `"processed"` writes `familyVersion` 5 or lower and throws if `backupErrorFlags` is set; omitted keeps the 2.1.0 behavior. Forward `inputKind: parsed.header.familyVersion >= 6 ? "raw" : undefined` when re-saving so a v6 replay that loses `backupErrorFlags` is not downgraded to v5.
+- `deriveProcessedInput` throws `RangeError` for a non-integer or out-of-range (`-128..127`) stick value or an invalid `backupErrorFlags`.
+
+### Fixed
+
+- Documentation: `deriveProcessedInput` is valid only when the port's Remix `DpadControl` and `DpadFunctions` are `0`, and tap/release masks accumulate during hitlag; `familyVersion` above 6 is assumed raw; corrected the `hasRemixSettings` and `backupErrorFlags` error and JSDoc text for `familyVersion` 6 / 100 bytes.
+- Note: 2.0.x parses `familyVersion` 6 files but re-saves them as `familyVersion` 5, mislabelling raw input as processed. Upgrade to 2.1 or later.
+
 ## 2.1.0
 
 ### Added
 
-- **`smash64` `familyVersion` 6 support** (see `docs/RMGR_SPEC.md` §4.2, §5.1 and §6 in the RMG-K repository). Bumped `SMASH_64_FAMILY_VERSION` to `6`. Files of `familyVersion` 3 to 5 still read and re-save unchanged.
+- **`smash64` `familyVersion` 6 support** (see `docs/RMGR_SPEC.md` §4.2, §5.1 and §6 in the RMG-K repository). Bumped `SMASH_64_FAMILY_VERSION` to `6`. Files of `familyVersion` 3 to 5 still read, and re-save as the same `familyVersion` unless they gain `backupErrorFlags`.
 - `MatchSettings.backupErrorFlags`: the trailing `u8` at offset `0x63` (100-byte `MatchSettings`), the raw `gSCManagerBackupData.error_flags`. `undefined` for files before `familyVersion` 6. `serializeReplay` writes `familyVersion` 6 when it is set, and a replay without it keeps its earlier version. New `MATCH_SETTINGS_SIZE_FAMILY_V6` and `BACKUP_ERROR_*` constants.
 - `inputKind(replay, frame)` returns `"raw"` or `"processed"` for the `InputFrame`s at a frame. From `familyVersion` 6 every `InputFrame` holds raw controller state; in `familyVersion` 4 to 5 only `frame <= 0` is raw, and in `familyVersion` <= 3 every frame is processed. CPU AI input is no longer recorded from version 6.
 - `deriveProcessedInput(raw, backupErrorFlags)` derives the game's processed human input from a raw one (`R` also sets `A|Z`, stick clamped to +-80, halved toward zero under `backupErrorFlags & 0x02`). It does not model control-locked frames, Remix `DpadFunctions`, or CPU ports.

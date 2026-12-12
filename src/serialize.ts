@@ -702,8 +702,14 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
  * `matchResult` to write a `smash64` family file:
- * - `familyVersion` is written as `SMASH_64_FAMILY_VERSION` (`6`, writing the
- *   100-byte `MatchSettings`) when `matchSettings.backupErrorFlags` is set;
+ * - `familyVersion` is written as `SMASH_64_FAMILY_VERSION` (`6`, raw
+ *   controller input, writing the 100-byte `MatchSettings`) when
+ *   `inputKind` is `"raw"` or `matchSettings.backupErrorFlags` is set. With
+ *   `inputKind: "raw"` an unset `backupErrorFlags` is written as `0` (unknown
+ *   is not representable). `inputKind: "processed"` with `backupErrorFlags`
+ *   set throws; with `inputKind` omitted only `backupErrorFlags` decides, so
+ *   re-saving a parsed v6 replay should forward
+ *   `inputKind: header.familyVersion >= 6 ? "raw" : undefined`;
  * - `5` (declaring `PauseFrame` `0x0D` and `RemixSettings` `0x0F`, and
  *   writing the 99-byte `MatchSettings`) when the replay carries v5 data (`hasRemixSettings:
  *   true`, non-null `remixSettings`, `matchSettings.sceneFrameCounter`, or
@@ -730,16 +736,20 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * (only `input` and core events are written).
  *
  * Omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
- * (for example when re-saving a legacy v5 schema-1/2 replay to v6) are
- * zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2. Note that re-saving a v5
- * file as v6 permanently loses the distinction between "absent" and "0".
+ * (for example when re-saving a legacy container-version-5 schema-1/2 replay;
+ * the writer emits container version 7, or 6 with `fileId: null`, which is
+ * unrelated to `familyVersion`) are zero-filled per `docs/RMGR_SPEC.md`
+ * §3.2/§5.2. Note that re-saving such a file permanently loses the
+ * distinction between "absent" and "0".
  *
  * `replay.frames` does not need to be pre-sorted — this function sorts by
  * frame number before writing.
  *
  * @throws {Error} if `gameFamily` is neither `""` nor `SMASH_64_FAMILY`, or
  *   if `gameFamily` is `SMASH_64_FAMILY` without `matchSettings`/`matchResult`
- *   (or vice versa).
+ *   (or vice versa), or if `inputKind` is `"processed"` while
+ *   `matchSettings.backupErrorFlags` is set (or `inputKind` is not `"raw"`/
+ *   `"processed"`).
  */
 export async function serializeReplay(
   replay: SerializableReplay,
@@ -842,19 +852,39 @@ export async function serializeReplay(
 
   const hasRemixSettingsObj =
     replay.remixSettings !== undefined && replay.remixSettings !== null;
+  if (
+    replay.inputKind !== undefined &&
+    replay.inputKind !== "raw" &&
+    replay.inputKind !== "processed"
+  ) {
+    throw new Error(
+      `invalid inputKind (${String(replay.inputKind)}): must be "raw" or "processed"`,
+    );
+  }
+  if (
+    isSmash64 &&
+    replay.inputKind === "processed" &&
+    replay.matchSettings?.backupErrorFlags !== undefined
+  ) {
+    throw new Error(
+      'inputKind "processed" conflicts with matchSettings.backupErrorFlags: that byte exists only in raw-input (familyVersion 6) files',
+    );
+  }
+  const hasV6Data =
+    isSmash64 &&
+    (replay.inputKind === "raw" ||
+      replay.matchSettings?.backupErrorFlags !== undefined);
   const hasV5MatchSettings =
     replay.matchSettings?.sceneFrameCounter !== undefined ||
     replay.matchSettings?.itemToggles !== undefined ||
-    replay.matchSettings?.backupErrorFlags !== undefined;
-  const hasV6Data =
-    isSmash64 && replay.matchSettings?.backupErrorFlags !== undefined;
+    hasV6Data;
   if (
     isSmash64 &&
     replay.hasRemixSettings === false &&
     (hasRemixSettingsObj || hasV5MatchSettings)
   ) {
     throw new Error(
-      "cannot set hasRemixSettings to false when v5-only data (remixSettings, sceneFrameCounter, itemToggles, or backupErrorFlags) is present",
+      "cannot set hasRemixSettings to false when v5+ data (remixSettings, sceneFrameCounter, itemToggles, backupErrorFlags, or inputKind 'raw') is present",
     );
   }
 
