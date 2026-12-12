@@ -26,7 +26,9 @@ export interface ControllerInput {
  * `frame` uses the `InputFrame.frame` numbering (negative = pre-match
  * countdown). Per `docs/RMGR_SPEC.md` §4.2:
  * - non-`smash64` files: `"raw"` (the default meaning);
- * - `smash64` `familyVersion` >= 6: `"raw"` on every frame;
+ * - `smash64` `familyVersion` >= 6: `"raw"` on every frame (versions above 6
+ *   that this library has never seen are assumed raw too, unless a later
+ *   `docs/RMGR_SPEC.md` says otherwise);
  * - `familyVersion` 4-5: `"raw"` for `frame <= 0`, `"processed"` for
  *   `frame >= 1`;
  * - `familyVersion` <= 3 (including legacy format v5 files, whose header has
@@ -53,22 +55,38 @@ export function inputKind(replay: Replay, frame: number): InputKind {
  * `replay.matchSettings?.backupErrorFlags`, which is `undefined` for files
  * before `smash64` familyVersion 6, in which case the flag is unknown.
  *
+ * Validity: the derivation holds only when the port's Smash Remix
+ * `DpadControl` and `DpadFunctions` are both `0`. With `DpadControl != 0`
+ * Remix expands `R` to `A|L` (`0x8020`) instead of `A|Z`, and `DpadFunctions`
+ * adds macro input.
+ *
+ * Not exact during hitlag: the game's tap/release masks accumulate while the
+ * fighter is in hitlag, so frame-to-frame differences of derived holds do not
+ * reproduce the game's taps and releases there.
+ *
  * Not modeled:
  * - control-locked frames: a fighter with `is_control_disable` (the whole
  *   pre-match countdown and frame `0`, and other lock states) does not update
- *   its input, so the game's processed input there is zero or frozen;
- * - Smash Remix `DpadFunctions` macros, which add fighter input from D-pad
- *   presses after the raw pad is read;
- * - CPU ports, whose input is the AI's and is not recorded in familyVersion 6.
+ *   its input, so the game's processed input there is zero or frozen.
+ *
+ * CPU ports: familyVersion 6 records the port's pad (normally neutral), not
+ * the AI's output; the fighter's input comes from `ftComputerProcessAll`, so
+ * this derivation does not apply.
  *
  * Smash Remix's `InputDelay` is already baked into the recorded raw value
  * (the press happened `InputDelay` frames earlier), and `DpadControl` and
  * Single Button Mode have already rewritten it (spec §4.2).
+ *
+ * @throws {RangeError} if `raw.stickX`/`raw.stickY` is not an integer in
+ *   `-128..127`, or `backupErrorFlags` is not an integer in `0..255`.
  */
 export function deriveProcessedInput(
   raw: ControllerInput,
   backupErrorFlags = 0,
 ): ControllerInput {
+  checkInteger("stickX", raw.stickX, -128, 127);
+  checkInteger("stickY", raw.stickY, -128, 127);
+  checkInteger("backupErrorFlags", backupErrorFlags, 0, 0xff);
   let buttons = raw.buttons;
   if ((buttons & ButtonBit.R) !== 0) buttons |= ButtonBit.A | ButtonBit.Z;
   let stickX = clampStick(raw.stickX);
@@ -78,6 +96,19 @@ export function deriveProcessedInput(
     stickY = halve(stickY);
   }
   return { buttons, stickX, stickY };
+}
+
+function checkInteger(
+  name: string,
+  value: number,
+  min: number,
+  max: number,
+): void {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new RangeError(
+      `invalid ${name} (${value}): must be an integer in ${min}..${max}`,
+    );
+  }
 }
 
 function clampStick(value: number): number {

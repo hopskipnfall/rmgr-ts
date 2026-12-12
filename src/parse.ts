@@ -268,10 +268,9 @@ function parseRemixSettingsChunk(reader: BinaryReader): RawRemixSettingsChunk {
  * `declaredSize` is this file's own EventPayloads size for MatchSettings:
  * trailing fields added across schema 3 / family v1 (75 bytes: rngSeed +
  * Remix toggles), family v2 (76 bytes: teamAttack), family v3/v4 (87 bytes:
- * sceneSeed*), and family v5 (99 bytes: sceneFrameCounter + itemToggles), and family v6 (100
- * bytes: backupErrorFlags) are
- * only read when `declaredSize` includes them, so older files parse without
- * inventing absent fields.
+ * sceneSeed*), family v5 (99 bytes: sceneFrameCounter + itemToggles), and
+ * family v6 (100 bytes: backupErrorFlags) are only read when `declaredSize`
+ * includes them, so older files parse without inventing absent fields.
  */
 function parseMatchSettings(
   reader: BinaryReader,

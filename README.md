@@ -166,11 +166,23 @@ for the mirror-image reason `parseReplay` is — compression via
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
 write a `smash64` family file:
 
-- `familyVersion` is written as `6` (`SMASH_64_FAMILY_VERSION`, the highest
-  `familyVersion` this package reads and writes) with the 100-byte
-  `MatchSettings` layout (a trailing `backupErrorFlags` byte) when
-  `matchSettings.backupErrorFlags` is set. Pass `parsed.matchSettings`
-  through unchanged when re-saving.
+- `familyVersion` is written as `6` (`SMASH_64_FAMILY_VERSION`, raw controller
+  input, the highest `familyVersion` this package reads and writes) with the
+  100-byte `MatchSettings` layout (a trailing `backupErrorFlags` byte) when
+  `inputKind` is `"raw"` or `matchSettings.backupErrorFlags` is set. The
+  `SerializableReplay.inputKind` rules:
+  - `"raw"` always writes `familyVersion` 6, writing
+    `matchSettings.backupErrorFlags ?? 0` (`0` is written when the flags are
+    unknown). Use it for a replay built from scratch, such as a converter,
+    whose input is raw.
+  - `"processed"` writes `familyVersion` 5 or lower and throws if
+    `matchSettings.backupErrorFlags` is set.
+  - Omitted keeps the old behavior: version 6 iff `backupErrorFlags` is set.
+  - When re-saving a parsed replay, forward
+    `inputKind: parsed.header.familyVersion >= 6 ? "raw" : undefined`
+    together with `matchSettings`. Without it, a replay whose
+    `backupErrorFlags` was dropped is re-saved as version 5, labelling raw
+    input as processed.
 - `familyVersion` is written as `5` with `PauseFrame` `0x0D` and
   `RemixSettings` `0x0F` declared and the 99-byte `MatchSettings` layout
   (`sceneFrameCounter` + `itemToggles`) when no `backupErrorFlags` is set but
@@ -209,9 +221,14 @@ or mismatching `gameFamily` and `matchSettings`/`matchResult`, throws.
 
 Any omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
 are zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2 (`scale = 0` means
-unreadable). Re-saving a legacy v5 schema-1/2 file (as v7, or v6 with `fileId: null`) therefore fills
-absent fields with `0` and permanently loses the distinction between "absent"
-and "0".
+unreadable). Re-saving a legacy container-version-5 schema-1/2 file (written as container
+version 7, or 6 with `fileId: null`; these are file container versions, not
+`familyVersion`) therefore fills absent fields with `0` and permanently loses
+the distinction between "absent" and "0".
+
+> **Upgrade note.** `@hopskipnfall/rmgr` 2.0.x parses `familyVersion` 6 files
+> but re-saves them as `familyVersion` 5, which mislabels raw controller input
+> as processed. Use 2.1 or later to read or re-save them.
 
 ### File identity (`fileId`)
 
@@ -304,7 +321,7 @@ replay throws `TypeError` unless a custom replacer is provided), and
 with `totalCount === 0` parsed as `toggles: null` = unknown), the 19 VS
 character-select debug menu per-port override arrays (`kind 1`), and 22 scalar
 Remix mode globals (`kind 2`, where `staminaTotalHp` is `HP - 1` and
-`getRemixModeGlobals` also exposes `staminaHp`). Non-Remix `familyVersion` 5
+`getRemixModeGlobals` also exposes `staminaHp`). Non-Remix `familyVersion` 5+
 files (vanilla NA/JP, 19XXTE) declare `0x0F` (`hasRemixSettings: true`) with
 zero events (`remixSettings: null`). `getFrame` is O(n); prefer iterating
 `replay.frames` directly in a hot loop over the whole file.
@@ -323,14 +340,20 @@ pad, normally neutral). `docs/RMGR_SPEC.md` §4.2 has the details.
 - `inputKind(replay, frame): "raw" | "processed"` returns which
   representation the `InputFrame`s at `frame` (negative = countdown) hold.
   Non-`smash64` files are `"raw"`.
-- `deriveProcessedInput(raw, backupErrorFlags = 0)` takes `{ buttons, stickX,
-stickY }` and returns the processed human input: `R` also sets `A|Z`, each
-  axis is clamped to `[-80, 80]`, then, if `backupErrorFlags & 0x02`
-  (`BACKUP_ERROR_HALF_STICK_RANGE`), halved toward zero. Pass
-  `replay.matchSettings?.backupErrorFlags`. It does **not** model
+- `deriveProcessedInput(raw, backupErrorFlags = 0)` takes
+  `{ buttons, stickX, stickY }` and returns the processed human input: `R`
+  also sets `A|Z`, each axis is clamped to `[-80, 80]`, then, if
+  `backupErrorFlags & 0x02` (`BACKUP_ERROR_HALF_STICK_RANGE`), halved toward
+  zero. Pass `replay.matchSettings?.backupErrorFlags`. It throws `RangeError`
+  for a non-integer or out-of-s8-range stick value. It is valid only when the
+  port's Remix `DpadControl` and `DpadFunctions` are `0` (with
+  `DpadControl != 0` Remix expands `R` to `A|L` instead of `A|Z`), and the
+  game's tap/release masks accumulate during hitlag, so frame differences of
+  derived holds are not exact there. It does **not** model
   control-locked frames (the game's processed input is zero or frozen then,
-  including the whole countdown and frame `0`), Smash Remix `DpadFunctions`
-  macros, or CPU ports. Remix `InputDelay` is already baked into the recorded
+  including the whole countdown and frame `0`). It does not apply to CPU
+  ports: familyVersion 6 records the port's pad (normally neutral), not the
+  AI's output, and the fighter's input comes from `ftComputerProcessAll`. Remix `InputDelay` is already baked into the recorded
   raw value (a press is recorded `InputDelay` frames after the physical
   press), and `DpadControl` / Single Button Mode have already rewritten it.
 - `MatchSettings.backupErrorFlags` (`number | undefined`) is the raw

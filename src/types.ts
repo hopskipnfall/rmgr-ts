@@ -8,6 +8,8 @@
  * needs to change too.
  */
 
+import type { InputKind } from "./input.js";
+
 /** N64 controller port, 0-indexed. */
 export type PortIndex = 0 | 1 | 2 | 3;
 
@@ -819,7 +821,8 @@ export interface Replay {
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
  * `matchSettings`/`matchResult`) to write a `smash64`-family file:
- * - `familyVersion` 6 when `matchSettings.backupErrorFlags !== undefined`;
+ * - `familyVersion` 6 (raw controller input) when `inputKind` is `"raw"` or
+ *   `matchSettings.backupErrorFlags !== undefined`;
  * - `familyVersion` 5 when no v6 data is present but v5 data (`hasRemixSettings: true`,
  *   `remixSettings` non-null, `matchSettings.sceneFrameCounter !== undefined`,
  *   or `matchSettings.itemToggles !== undefined`) is present;
@@ -878,6 +881,26 @@ export interface SerializableReplay {
   readonly hasSaveData?: boolean;
   readonly matchSettings?: MatchSettings | null;
   /**
+   * Which representation the `InputFrame`s you pass hold, for `smash64` files
+   * (see `InputKind` and `docs/RMGR_SPEC.md` §4.2). Ignored for core-only files.
+   * - `"raw"`: writes `familyVersion` 6 (raw controller input), writing
+   *   `matchSettings.backupErrorFlags ?? 0`. `0` is written when the flags are
+   *   unknown, so only pass `"raw"` for input that really is raw. Use it for a
+   *   replay built from scratch (a converter), or to keep a parsed
+   *   `familyVersion` 6 replay at 6 even if `backupErrorFlags` was dropped.
+   * - `"processed"`: writes `familyVersion` 5 or lower, as when omitted, and
+   *   throws if `matchSettings.backupErrorFlags` is set, since that byte only
+   *   exists in raw (`familyVersion` 6) files.
+   * - omitted: `familyVersion` 6 iff `matchSettings.backupErrorFlags` is set,
+   *   otherwise the version implied by the other fields (the 2.1.0 behavior,
+   *   so existing callers are unaffected).
+   *
+   * When re-saving a parsed replay, forward
+   * `inputKind: parsed.header.familyVersion >= 6 ? "raw" : undefined` so a
+   * `familyVersion` 6 file cannot silently downgrade to 5.
+   */
+  readonly inputKind?: InputKind;
+  /**
    * Optional `smash64` `RemixSettings` (`0x0F`, `familyVersion` 5) tables.
    * Written directly after `MatchSettings` in kind order `0`, `1`, `2`.
    * Throws if `malformedKinds` contains `1` or `2`; if `malformedKinds`
@@ -889,7 +912,8 @@ export interface SerializableReplay {
    * Forward `replay.hasRemixSettings` when re-serializing. When `true`
    * (or when `remixSettings` is non-null or `matchSettings` carries
    * `sceneFrameCounter`/`itemToggles`), `serializeReplay` writes
-   * `familyVersion` 5, declares `0x0F`, and writes the 99-byte `MatchSettings`.
+   * `familyVersion` 5 (6 when raw input is indicated, see `inputKind`),
+   * declares `0x0F`, and writes the 99-byte (v6: 100-byte) `MatchSettings`.
    */
   readonly hasRemixSettings?: boolean;
   /** Ongoing frames (`frame >= 0`). Does not need to be pre-sorted. */

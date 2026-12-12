@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.1.1
+
+### Added
+
+- `SerializableReplay.inputKind` (`"raw" | "processed"`, optional). `"raw"` writes `smash64` `familyVersion` 6 and writes `matchSettings.backupErrorFlags ?? 0` (`0` when unknown); `"processed"` writes `familyVersion` 5 or lower and throws if `backupErrorFlags` is set; omitted keeps the 2.1.0 behavior. Forward `inputKind: parsed.header.familyVersion >= 6 ? "raw" : undefined` when re-saving so a v6 replay that loses `backupErrorFlags` is not downgraded to v5.
+- `deriveProcessedInput` throws `RangeError` for a non-integer or out-of-range (`-128..127`) stick value or an invalid `backupErrorFlags`.
+
+### Fixed
+
+- Documentation: `deriveProcessedInput` is valid only when the port's Remix `DpadControl` and `DpadFunctions` are `0`, and tap/release masks accumulate during hitlag; `familyVersion` above 6 is assumed raw; corrected the `hasRemixSettings` and `backupErrorFlags` error and JSDoc text for `familyVersion` 6 / 100 bytes.
+- Clarification of 2.1.0: files of `familyVersion` 3 to 5 re-save as the same `familyVersion` unless they gain `backupErrorFlags` (or `inputKind: "raw"`), which labels them version 6.
+- `deriveProcessedInput` does not apply to CPU ports: `familyVersion` 6 records the port's pad, not the AI's output.
+- Note: 2.0.x parses `familyVersion` 6 files but re-saves them as `familyVersion` 5, mislabelling raw input as processed. Upgrade to 2.1 or later.
+
 ## 2.1.0
 
 ### Added
