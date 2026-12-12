@@ -24,7 +24,7 @@ import {
 } from "./fixtures.js";
 
 describe("serializeReplay -> parseReplay round trip", () => {
-  it("preserves matchStart, matchSettings, frames, matchEnd, matchResult and v6 header exactly for a typical match", async () => {
+  it("preserves matchStart, matchSettings, frames, matchEnd, matchResult and v7 header exactly for a typical match", async () => {
     const input = makeReplay();
     const bytes = await serializeReplay(input);
     const parsed = await parseReplay(bytes);
@@ -34,7 +34,8 @@ describe("serializeReplay -> parseReplay round trip", () => {
     expect(parsed.frames).toEqual(input.frames);
     expect(parsed.matchEnd).toEqual(input.matchEnd);
     expect(parsed.matchResult).toEqual(input.matchResult);
-    expect(parsed.header.version).toBe(6);
+    expect(parsed.header.version).toBe(7);
+    expect(parsed.header.fileId).toMatch(/^[0-9a-f-]{36}$/);
     expect(parsed.header.familyVersion).toBe(3);
     expect(parsed.hasPauseData).toBe(false);
     expect(parsed.header.gameFamily).toBe(input.gameFamily);
@@ -66,7 +67,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     const input = makeCoreOnlyReplay();
     const parsed = await parseReplay(await serializeReplay(input));
 
-    expect(parsed.header.version).toBe(6);
+    expect(parsed.header.version).toBe(7);
     expect(parsed.header.familyVersion).toBe(0);
     expect(parsed.header.gameFamily).toBe("");
     expect(parsed.header.clientName).toBe(input.clientName);
@@ -507,6 +508,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     // Re-serializing with all v4 fields forwarded from the parsed v3 replay
     const resavedForward = await parseReplay(
       await serializeReplay({
+        fileId: parsedV3.header.fileId,
         gameFamily: parsedV3.header.gameFamily,
         goodName: parsedV3.header.goodName,
         clientName: parsedV3.header.clientName,
@@ -532,6 +534,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     // Re-serializing with only v3 fields (e.g. a legacy field-by-field rebuilder)
     const resavedMinimal = await parseReplay(
       await serializeReplay({
+        fileId: parsedV3.header.fileId,
         gameFamily: parsedV3.header.gameFamily,
         goodName: parsedV3.header.goodName,
         clientName: parsedV3.header.clientName,
@@ -557,6 +560,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
 
     const resaved = await parseReplay(
       await serializeReplay({
+        fileId: parsedV4.header.fileId,
         gameFamily: parsedV4.header.gameFamily,
         goodName: parsedV4.header.goodName,
         clientName: parsedV4.header.clientName,

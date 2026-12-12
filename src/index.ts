@@ -25,6 +25,13 @@ export {
 export type { Remix201ToggleKey } from "./remixSettings.js";
 
 export {
+  FILE_ID_WIDTH,
+  fileIdToBytes,
+  formatFileId,
+  generateFileId,
+} from "./fileId.js";
+
+export {
   ButtonBit,
   CHEAT_INDEX_NONE,
   EventCode,
@@ -47,6 +54,7 @@ export {
   SMASH_64_FAMILY_VERSION,
   SaveDataKind,
   SaveSource,
+  V6_FORMAT_VERSION,
   hasButton,
   hasHazardFlag,
 } from "./constants.js";

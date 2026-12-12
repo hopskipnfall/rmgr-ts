@@ -1,5 +1,6 @@
 import { BinaryWriter } from "./binary.js";
 import { deflate } from "./compression.js";
+import { fileIdToBytes } from "./fileId.js";
 import {
   CLIENT_NAME_WIDTH,
   EVENT_PAYLOAD_SIZES,
@@ -8,6 +9,8 @@ import {
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
+  V6_FORMAT_VERSION,
+  V7_HEADER_SIZE,
   MAGIC,
   MATCH_SETTINGS_SIZE_FAMILY_V4,
   MATCH_SETTINGS_SIZE_FAMILY_V5,
@@ -674,10 +677,11 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
 }
 
 /**
- * Serializes a replay to a complete format version 6 `.rmgr` file buffer in
- * one pass. Async because the event stream is zlib-compressed
- * (`docs/RMGR_SPEC.md` §3.4) and compression goes through the async Web
- * Streams API - see `compression.ts`.
+ * Serializes a replay to a complete format version 7 `.rmgr` file buffer in
+ * one pass (version 6 when `fileId` is `null`; see
+ * `SerializableReplay.fileId`). Async because the event stream is
+ * zlib-compressed (`docs/RMGR_SPEC.md` §3.4) and compression goes through the
+ * async Web Streams API - see `compression.ts`.
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
  * `matchResult` to write a `smash64` family file:
@@ -877,6 +881,10 @@ export async function serializeReplay(
     }
   }
 
+  // string -> v7 with that id; null -> v6 (no id).
+  const fileIdBytes =
+    replay.fileId === null ? null : fileIdToBytes(replay.fileId);
+
   const eventStream = new BinaryWriter();
 
   writeEventPayloads(eventStream, {
@@ -966,7 +974,7 @@ export async function serializeReplay(
 
   const header = new BinaryWriter();
   header.writeBytes(new TextEncoder().encode(MAGIC));
-  header.writeU8(FORMAT_VERSION);
+  header.writeU8(fileIdBytes ? FORMAT_VERSION : V6_FORMAT_VERSION);
   header.writeU16(familyVersion);
   header.writeU8(0); // reserved
   header.writeFixedString(gameFamily, GAME_FAMILY_WIDTH);
@@ -975,10 +983,14 @@ export async function serializeReplay(
   header.writeU64(replay.recordedAtEpochMillis);
   header.writeU32(eventBytes.byteLength);
   header.writeU32(compressed.byteLength);
+  if (fileIdBytes) {
+    header.writeBytes(fileIdBytes);
+  }
   const headerBytes = header.toUint8Array();
-  if (headerBytes.byteLength !== HEADER_SIZE) {
+  const expectedHeaderSize = fileIdBytes ? V7_HEADER_SIZE : HEADER_SIZE;
+  if (headerBytes.byteLength !== expectedHeaderSize) {
     throw new Error(
-      `internal error: wrote a ${headerBytes.byteLength}-byte header, expected ${HEADER_SIZE}`,
+      `internal error: wrote a ${headerBytes.byteLength}-byte header, expected ${expectedHeaderSize}`,
     );
   }
 

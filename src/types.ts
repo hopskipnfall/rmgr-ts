@@ -1,6 +1,6 @@
 /**
- * Types for the RMG-K `.rmgr` replay file format, format version 6 (with
- * backwards-compatible reading of version 5 files).
+ * Types for the RMG-K `.rmgr` replay file format, format version 7 (with
+ * backwards-compatible reading of version 6 and 5 files).
  *
  * These mirror the on-disk layout described in `docs/RMGR_SPEC.md` (in the
  * RMG-K repository) field-for-field. If you're changing a shape here, check
@@ -656,10 +656,20 @@ export interface MatchResult {
 
 export interface ReplayHeader {
   /**
-   * Container format version. `serializeReplay` writes `6`; `parseReplay`
-   * reads versions `5` and `6`.
+   * Container format version. `serializeReplay` writes `7` (or `6` when
+   * given `fileId: null`); `parseReplay` reads versions `5`, `6` and `7`.
    */
   readonly version: number;
+  /**
+   * Random identifier of this file (`docs/RMGR_SPEC.md` §3.1, version 7+): a
+   * canonical lowercase hyphenated RFC 4122 v4 UUID string
+   * (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`). `null` on version 5 and 6
+   * files, which have none. It identifies the file, not the match - each
+   * player's recording of one netplay match has a different id - and survives
+   * metadata edits, so a tool that rewrites a file should pass it back to
+   * `serializeReplay`.
+   */
+  readonly fileId: string | null;
   /**
    * Version of the `gameFamily` extension spec this file follows (`5` for the
    * `smash64` events in `docs/RMGR_SPEC.md` §5; `0` when `gameFamily` is `""`).
@@ -792,7 +802,7 @@ export interface Replay {
 }
 
 /**
- * The subset of `Replay` needed to serialize a v6 file. `serializeReplay`
+ * The subset of `Replay` needed to serialize a v7 (or v6) file. `serializeReplay`
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
  * `matchSettings`/`matchResult`) to write a `smash64`-family file:
@@ -816,6 +826,18 @@ export interface SerializableReplay {
   readonly clientName?: string;
   /** See `ReplayHeader.recordedAtEpochMillis`. */
   readonly recordedAtEpochMillis: number;
+  /**
+   * See `ReplayHeader.fileId`. Required, so every caller chooses:
+   * - `parsed.header.fileId` when editing an existing file, to keep its
+   *   identity (a string writes v7; `null` from a v5/v6 file writes v6, so an
+   *   unedited v6 file re-serializes byte-for-byte);
+   * - `generateFileId()` for a brand-new recording (or to upgrade a v6 file to
+   *   v7 with a new id, which the spec allows);
+   * - `null` to write a version 6 file with no id.
+   * A string must be a hyphenated UUID (any case; written as the 16 raw bytes,
+   * so it reads back lowercase).
+   */
+  readonly fileId: string | null;
   readonly matchStart: MatchStart;
   /**
    * Optional core `SessionSettings` (`0x0A`, 16 bytes) event. Written

@@ -9,9 +9,10 @@ and NTSC-J, and 19XXTE 1.6.
 > endorsed by, or sponsored by Nintendo. "Super Smash Bros." and other
 > referenced trademarks are the property of their respective owners.
 
-> **Format version 6 (with version 5 read support).** `serializeReplay`
-> writes format version 6 (the first stable version of `.rmgr`);
-> `parseReplay` reads both version 5 and version 6 files. Earlier prototype
+> **Format version 7 (with version 5 and 6 read support).** `serializeReplay`
+> writes format version 7 by default (version 6 on request, see
+> [File identity](#file-identity-fileid)); `parseReplay` reads version 5, 6 and
+> 7 files and rejects any other version. Earlier prototype
 > versions (v4 and below) are not supported.
 
 The canonical on-disk format specification (`docs/RMGR_SPEC.md`) lives in the
@@ -93,6 +94,7 @@ import { writeFile } from "node:fs/promises";
 import { serializeReplay, SMASH_64_FAMILY } from "@hopskipnfall/rmgr";
 
 const bytes = await serializeReplay({
+  fileId: replay.header.fileId, // keep the file's identity (see "File identity")
   gameFamily: SMASH_64_FAMILY,
   goodName: replay.header.goodName,
   clientName: replay.header.clientName,
@@ -130,7 +132,7 @@ to be explicit).
 function parseReplay(data: Uint8Array): Promise<Replay>;
 ```
 
-Parses a complete `.rmgr` file (version 6, or legacy version 5). **Async** —
+Parses a complete `.rmgr` file (version 7, 6, or legacy 5). **Async** —
 the event stream is zlib-compressed (see `docs/RMGR_SPEC.md` §3.4), and
 decompression goes through the async Web Streams `DecompressionStream` API
 (available in Node 18+ and every modern browser, no external dependency).
@@ -140,7 +142,7 @@ a missing `MatchStart`/`MatchEnd`, a recognized `gameFamily` missing its
 `MatchSettings`/`MatchResult`, an unrecognized event code with no declared
 size to skip by, or a `StateFrame` with no matching `InputFrame`).
 
-A valid v5/v6 file is always the complete output of a match that reached
+A valid v5/v6/v7 file is always the complete output of a match that reached
 `MatchEnd` — the writer buffers the whole match in memory and only writes
 anything once, at match end. There's no "truncated recording" case to
 tolerate; a file that doesn't parse cleanly is corrupt, not a crash artifact.
@@ -157,7 +159,7 @@ build- or writer-specific behavior) per `docs/RMGR_SPEC.md` §3.2.
 function serializeReplay(replay: SerializableReplay): Promise<Uint8Array>;
 ```
 
-Builds a complete version 6 `.rmgr` file in memory in one pass. **Async**
+Builds a complete version 7 `.rmgr` file in memory in one pass. **Async**
 for the mirror-image reason `parseReplay` is — compression via
 `CompressionStream`. `replay.frames` does not need to be pre-sorted.
 
@@ -202,9 +204,34 @@ or mismatching `gameFamily` and `matchSettings`/`matchResult`, throws.
 
 Any omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
 are zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2 (`scale = 0` means
-unreadable). Re-saving a legacy v5 schema-1/2 file as v6 therefore fills
+unreadable). Re-saving a legacy v5 schema-1/2 file (as v7, or v6 with `fileId: null`) therefore fills
 absent fields with `0` and permanently loses the distinction between "absent"
 and "0".
+
+### File identity (`fileId`)
+
+Format version 7 adds a 16-byte `fileId` to the header: a random RFC 4122
+version-4 UUID, generated once when a file is created. `parseReplay` exposes it
+as `replay.header.fileId`, a canonical lowercase hyphenated string such as
+`"123e4567-e89b-42d3-a456-426614174000"`, or `null` for version 5 and 6 files,
+which have none. It identifies a _file_, not a match: each player's recording of
+the same netplay match has a different id. Its point is to recognise a file
+after its metadata, bytes, hash and filename have changed.
+
+`SerializableReplay.fileId` is required, so you always choose what
+`serializeReplay` writes:
+
+- `parsed.header.fileId` when editing an existing file (player names, for
+  example), to keep its identity. A v7 file stays v7 with the same id. A v5 or
+  v6 file has `null` here, so it is written as v6 and an unedited v6 file
+  re-serializes byte-for-byte identical.
+- `generateFileId()` for a brand-new recording, or to deliberately upgrade a v5
+  or v6 file to v7 with a new id (the spec allows generating it then).
+- `null` to write a version 6 file (136-byte header, no id).
+
+Helpers: `generateFileId()` (uses `crypto.getRandomValues`; Node 22+ and
+browsers), `formatFileId(bytes)` and `fileIdToBytes(uuid)`. A malformed
+`fileId` string makes `serializeReplay` throw.
 
 ### Querying a parsed replay
 

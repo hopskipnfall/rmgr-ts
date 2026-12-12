@@ -1,5 +1,6 @@
 import { BinaryReader } from "./binary.js";
 import { inflate } from "./compression.js";
+import { FILE_ID_WIDTH, formatFileId } from "./fileId.js";
 import {
   CLIENT_NAME_WIDTH,
   EventCode,
@@ -22,6 +23,7 @@ import {
   SaveDataKind,
   RemixSettingsKind,
   V5_HEADER_SIZE,
+  V7_HEADER_SIZE,
   gameEndReasonFromWire,
   handicapModeFromWire,
   slotTypeFromWire,
@@ -80,11 +82,17 @@ function parseHeader(reader: BinaryReader): ReplayHeader {
     throw new ReplayParseError(
       `unsupported format version ${version} - this package reads versions ` +
         `${MIN_READABLE_FORMAT_VERSION}-${FORMAT_VERSION}. There is no migration path from earlier versions; ` +
-        `re-record, or convert with a dedicated migration tool if one exists.`,
+        `re-record, or convert with a dedicated migration tool if one exists. ` +
+        `A newer version needs a newer release of this package.`,
     );
   }
 
-  const expectedHeaderSize = version === 5 ? V5_HEADER_SIZE : HEADER_SIZE;
+  const expectedHeaderSize =
+    version === 5
+      ? V5_HEADER_SIZE
+      : version === 6
+        ? HEADER_SIZE
+        : V7_HEADER_SIZE;
   if (reader.length < expectedHeaderSize) {
     throw new ReplayParseError(
       `file is truncated: format version ${version} requires a ${expectedHeaderSize}-byte header, got ${reader.length}`,
@@ -112,10 +120,11 @@ function parseHeader(reader: BinaryReader): ReplayHeader {
       recordedAtEpochMillis,
       uncompressedLength,
       compressedLength,
+      fileId: null,
     };
   }
 
-  // Format v6 136-byte header (`docs/RMGR_SPEC.md` §3.1).
+  // Format v6 136-byte header / v7 152-byte header (`docs/RMGR_SPEC.md` §3.1).
   const familyVersion = reader.readU16();
   reader.skip(1); // reserved
   const gameFamily = reader.readFixedString(GAME_FAMILY_WIDTH);
@@ -124,6 +133,9 @@ function parseHeader(reader: BinaryReader): ReplayHeader {
   const recordedAtEpochMillis = reader.readU64();
   const uncompressedLength = reader.readU32();
   const compressedLength = reader.readU32();
+  // v7 appends a 16-byte fileId (RFC 4122 v4 UUID, canonical byte order).
+  const fileId =
+    version >= 7 ? formatFileId(reader.readBytes(FILE_ID_WIDTH)) : null;
 
   return {
     version,
@@ -134,6 +146,7 @@ function parseHeader(reader: BinaryReader): ReplayHeader {
     recordedAtEpochMillis,
     uncompressedLength,
     compressedLength,
+    fileId,
   };
 }
 
@@ -593,11 +606,11 @@ function requireDeclaredSize(
 
 /**
  * Parses a complete `.rmgr` file from a byte buffer (supports format versions
- * 5 and 6). Async because the event stream is zlib-compressed
+ * 5, 6 and 7). Async because the event stream is zlib-compressed
  * (`docs/RMGR_SPEC.md` §3.4) and decompression goes through the async Web
  * Streams API - see `compression.ts`.
  *
- * A valid v5/v6 file is always the complete output of a match that reached
+ * A valid v5/v6/v7 file is always the complete output of a match that reached
  * `MatchEnd` - the writer buffers the whole match in memory and only writes
  * anything once, at match end (see `docs/RMGR_SPEC.md` §2). There is no
  * "truncated recording" case to tolerate here; a file that doesn't parse
@@ -617,7 +630,7 @@ function requireDeclaredSize(
 export async function parseReplay(data: Uint8Array): Promise<Replay> {
   const headerReader = new BinaryReader(data);
   const header = parseHeader(headerReader);
-  // 108 bytes for v5, 136 bytes for v6.
+  // 108 bytes for v5, 136 bytes for v6, 152 bytes for v7.
   const headerSize = headerReader.position;
 
   if (data.byteLength < headerSize + header.compressedLength) {
