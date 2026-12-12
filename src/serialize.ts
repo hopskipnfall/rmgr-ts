@@ -1,6 +1,6 @@
 import { BinaryWriter } from "./binary.js";
 import { deflate } from "./compression.js";
-import { fileIdToBytes, generateFileId } from "./fileId.js";
+import { fileIdToBytes } from "./fileId.js";
 import {
   CLIENT_NAME_WIDTH,
   EVENT_PAYLOAD_SIZES,
@@ -678,9 +678,10 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
 
 /**
  * Serializes a replay to a complete format version 7 `.rmgr` file buffer in
- * one pass (version 6 when `fileId` is `null`; see `SerializableReplay.fileId`). Async because the event stream is zlib-compressed
- * (`docs/RMGR_SPEC.md` §3.4) and compression goes through the async Web
- * Streams API - see `compression.ts`.
+ * one pass (version 6 when `fileId` is `null`; see
+ * `SerializableReplay.fileId`). Async because the event stream is
+ * zlib-compressed (`docs/RMGR_SPEC.md` §3.4) and compression goes through the
+ * async Web Streams API - see `compression.ts`.
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
  * `matchResult` to write a `smash64` family file:
@@ -880,11 +881,9 @@ export async function serializeReplay(
     }
   }
 
-  // undefined -> new id (v7); string -> keep it (v7); null -> no id (v6).
+  // string -> v7 with that id; null -> v6 (no id).
   const fileIdBytes =
-    replay.fileId === null
-      ? null
-      : fileIdToBytes(replay.fileId ?? generateFileId());
+    replay.fileId === null ? null : fileIdToBytes(replay.fileId);
 
   const eventStream = new BinaryWriter();
 

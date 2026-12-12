@@ -827,16 +827,17 @@ export interface SerializableReplay {
   /** See `ReplayHeader.recordedAtEpochMillis`. */
   readonly recordedAtEpochMillis: number;
   /**
-   * See `ReplayHeader.fileId`. A tool that edits an existing file should pass
-   * `parsed.header.fileId` here:
-   * - a string writes a version 7 file with that id (any case; written as the
-   *   16 raw bytes, so it reads back lowercase);
-   * - `null` writes a version 6 file with no id, so a parsed v6 file stays v6;
-   * - omitted (`undefined`) writes a version 7 file with a freshly generated
-   *   id, which is right for a brand-new recording, and also upgrades a
-   *   rewritten v6 file (the spec allows generating the id at that point).
+   * See `ReplayHeader.fileId`. Required, so every caller chooses:
+   * - `parsed.header.fileId` when editing an existing file, to keep its
+   *   identity (a string writes v7; `null` from a v5/v6 file writes v6, so an
+   *   unedited v6 file re-serializes byte-for-byte);
+   * - `generateFileId()` for a brand-new recording (or to upgrade a v6 file to
+   *   v7 with a new id, which the spec allows);
+   * - `null` to write a version 6 file with no id.
+   * A string must be a hyphenated UUID (any case; written as the 16 raw bytes,
+   * so it reads back lowercase).
    */
-  readonly fileId?: string | null;
+  readonly fileId: string | null;
   readonly matchStart: MatchStart;
   /**
    * Optional core `SessionSettings` (`0x0A`, 16 bytes) event. Written

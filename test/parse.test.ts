@@ -149,12 +149,12 @@ describe("parseReplay error handling", () => {
       ReplayParseError,
     );
 
-    const v6 = await serializeReplay(makeReplay());
+    const v7 = await serializeReplay(makeReplay());
     await expect(
-      parseReplay(v6.subarray(0, V7_HEADER_SIZE - 1)),
+      parseReplay(v7.subarray(0, V7_HEADER_SIZE - 1)),
     ).rejects.toThrow(ReplayParseError);
     await expect(
-      parseReplay(v6.subarray(0, V7_HEADER_SIZE - 1)),
+      parseReplay(v7.subarray(0, V7_HEADER_SIZE - 1)),
     ).rejects.toThrow(/truncated/i);
 
     const v5Truncated = new Uint8Array(V5_HEADER_SIZE - 1);
@@ -476,13 +476,13 @@ describe("parseReplay error handling", () => {
 
 describe("parseReplay legacy v5 compatibility", () => {
   it("reads a legacy v5 file with a 108-byte header and full (schema 3) event payloads", async () => {
-    const v6 = await serializeReplay(makeReplay());
-    const compressedLength = new DataView(v6.buffer, v6.byteOffset).getUint32(
+    const v7 = await serializeReplay(makeReplay());
+    const compressedLength = new DataView(v7.buffer, v7.byteOffset).getUint32(
       0x84,
       true,
     );
     const eventBytes = await inflate(
-      v6.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compressedLength),
+      v7.subarray(V7_HEADER_SIZE, V7_HEADER_SIZE + compressedLength),
     );
 
     const v5Bytes = await buildV5RawFile(eventBytes, SMASH_64_FAMILY, 3);
@@ -1486,6 +1486,7 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     // Re-serializing preserves v4, countdownFrames, pauses, and hasPauseData
     const resaved = await parseReplay(
       await serializeReplay({
+        fileId: parsed.header.fileId,
         gameFamily: parsed.header.gameFamily,
         goodName: parsed.header.goodName,
         clientName: parsed.header.clientName,
@@ -1740,6 +1741,7 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     // Re-serializing preserves familyVersion 5 and all fields
     const resaved = await parseReplay(
       await serializeReplay({
+        fileId: parsed.header.fileId,
         gameFamily: parsed.header.gameFamily,
         goodName: parsed.header.goodName,
         clientName: parsed.header.clientName,

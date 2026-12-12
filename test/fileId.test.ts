@@ -15,7 +15,15 @@ import {
 import { ReplayParseError, parseReplay } from "../src/parse.js";
 import { serializeReplay } from "../src/serialize.js";
 import type { Replay, SerializableReplay } from "../src/types.js";
+import { inflate, deflate } from "../src/compression.js";
 import { makeCoreOnlyReplay, makeReplay } from "./fixtures.js";
+
+/** Reuses a real serialized event stream so the hand-built header has a valid body. */
+async function realEventBytes(): Promise<Uint8Array> {
+  const full = await serializeReplay(makeReplay({ fileId: null }));
+  const len = new DataView(full.buffer, full.byteOffset).getUint32(0x84, true);
+  return inflate(full.subarray(HEADER_SIZE, HEADER_SIZE + len));
+}
 
 const ID = "123e4567-e89b-42d3-a456-426614174000";
 const UUID_V4 =
@@ -75,13 +83,44 @@ describe("format version 7 fileId", () => {
     expect(parsed.frames).toEqual(makeReplay().frames);
   });
 
-  it("generates a fresh v4 UUID when fileId is omitted, different per call", async () => {
-    const a = await parseReplay(await serializeReplay(makeReplay()));
-    const b = await parseReplay(await serializeReplay(makeReplay()));
+  it("writes a generated id when the caller passes generateFileId()", async () => {
+    const a = await parseReplay(
+      await serializeReplay(makeReplay({ fileId: generateFileId() })),
+    );
     expect(a.header.version).toBe(7);
     expect(a.header.fileId).toMatch(UUID_V4);
-    expect(b.header.fileId).toMatch(UUID_V4);
-    expect(a.header.fileId).not.toBe(b.header.fileId);
+  });
+
+  it("parses a v7 header assembled byte by byte, independent of the serializer", async () => {
+    const eventBytes = await realEventBytes();
+    const compressed = await deflate(eventBytes);
+    const header = new Uint8Array(V7_HEADER_SIZE);
+    const view = new DataView(header.buffer);
+    header.set([0x52, 0x4d, 0x47, 0x52], 0x00); // "RMGR"
+    header[0x04] = 7;
+    view.setUint16(0x05, 3, true); // familyVersion
+    header.set(new TextEncoder().encode("smash64"), 0x08);
+    header.set(new TextEncoder().encode("SmashRemix2.0.1"), 0x18);
+    header.set(new TextEncoder().encode("test"), 0x58);
+    view.setBigUint64(0x78, 1_766_000_000_000n, true);
+    view.setUint32(0x80, eventBytes.byteLength, true);
+    view.setUint32(0x84, compressed.byteLength, true);
+    header.set(
+      [
+        0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0x47, 0x08, 0x89, 0x9a, 0xab, 0xbc,
+        0xcd, 0xde, 0xef, 0xf0,
+      ],
+      0x88,
+    );
+    const file = new Uint8Array(header.byteLength + compressed.byteLength);
+    file.set(header, 0);
+    file.set(compressed, header.byteLength);
+
+    const parsed = await parseReplay(file);
+    expect(parsed.header.version).toBe(7);
+    expect(parsed.header.fileId).toBe("a1b2c3d4-e5f6-4708-899a-abbccddeeff0");
+    expect(parsed.header.goodName).toBe("SmashRemix2.0.1");
+    expect(parsed.header.clientName).toBe("test");
   });
 
   it("works for core-only files and normalizes uppercase ids to lowercase", async () => {

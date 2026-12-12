@@ -508,6 +508,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     // Re-serializing with all v4 fields forwarded from the parsed v3 replay
     const resavedForward = await parseReplay(
       await serializeReplay({
+        fileId: parsedV3.header.fileId,
         gameFamily: parsedV3.header.gameFamily,
         goodName: parsedV3.header.goodName,
         clientName: parsedV3.header.clientName,
@@ -533,6 +534,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
     // Re-serializing with only v3 fields (e.g. a legacy field-by-field rebuilder)
     const resavedMinimal = await parseReplay(
       await serializeReplay({
+        fileId: parsedV3.header.fileId,
         gameFamily: parsedV3.header.gameFamily,
         goodName: parsedV3.header.goodName,
         clientName: parsedV3.header.clientName,
@@ -558,6 +560,7 @@ describe("serializeReplay -> parseReplay round trip", () => {
 
     const resaved = await parseReplay(
       await serializeReplay({
+        fileId: parsedV4.header.fileId,
         gameFamily: parsedV4.header.gameFamily,
         goodName: parsedV4.header.goodName,
         clientName: parsedV4.header.clientName,

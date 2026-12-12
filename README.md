@@ -94,6 +94,7 @@ import { writeFile } from "node:fs/promises";
 import { serializeReplay, SMASH_64_FAMILY } from "@hopskipnfall/rmgr";
 
 const bytes = await serializeReplay({
+  fileId: replay.header.fileId, // keep the file's identity (see "File identity")
   gameFamily: SMASH_64_FAMILY,
   goodName: replay.header.goodName,
   clientName: replay.header.clientName,
@@ -203,7 +204,7 @@ or mismatching `gameFamily` and `matchSettings`/`matchResult`, throws.
 
 Any omitted optional fields on `MatchSettings`, `StateFrame`, or `ItemUpdate`
 are zero-filled per `docs/RMGR_SPEC.md` §3.2/§5.2 (`scale = 0` means
-unreadable). Re-saving a legacy v5 schema-1/2 file as v6 therefore fills
+unreadable). Re-saving a legacy v5 schema-1/2 file (as v7, or v6 with `fileId: null`) therefore fills
 absent fields with `0` and permanently loses the distinction between "absent"
 and "0".
 
@@ -217,17 +218,16 @@ which have none. It identifies a _file_, not a match: each player's recording of
 the same netplay match has a different id. Its point is to recognise a file
 after its metadata, bytes, hash and filename have changed.
 
-`SerializableReplay.fileId` controls what `serializeReplay` writes:
+`SerializableReplay.fileId` is required, so you always choose what
+`serializeReplay` writes:
 
-- A string: written as a version 7 file with that id. **Tools that edit a
-  file's metadata (player names, for example) should pass
-  `parsed.header.fileId` back unchanged.**
-- `null`: written as a version 6 file (136-byte header, no id). Passing
-  `parsed.header.fileId` for a v6 file therefore keeps it v6, and an unedited
-  v6 file re-serializes byte-for-byte identical.
-- Omitted: written as a version 7 file with a freshly generated id. Use this for
-  a brand-new recording. A tool that rewrites a v5 or v6 file without passing
-  `fileId` also upgrades it to v7 with a new id, which the spec allows.
+- `parsed.header.fileId` when editing an existing file (player names, for
+  example), to keep its identity. A v7 file stays v7 with the same id. A v5 or
+  v6 file has `null` here, so it is written as v6 and an unedited v6 file
+  re-serializes byte-for-byte identical.
+- `generateFileId()` for a brand-new recording, or to deliberately upgrade a v5
+  or v6 file to v7 with a new id (the spec allows generating it then).
+- `null` to write a version 6 file (136-byte header, no id).
 
 Helpers: `generateFileId()` (uses `crypto.getRandomValues`; Node 22+ and
 browsers), `formatFileId(bytes)` and `fileIdToBytes(uuid)`. A malformed

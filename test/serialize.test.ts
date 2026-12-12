@@ -986,6 +986,7 @@ describe("serializeReplay wire format", () => {
     saveBytes[259] = 0xbb;
 
     const v5Fixture: SerializableReplay = {
+      fileId: FIXTURE_FILE_ID,
       gameFamily: SMASH_64_FAMILY,
       goodName: FIXTURE_GOOD_NAME,
       clientName: FIXTURE_CLIENT_NAME,

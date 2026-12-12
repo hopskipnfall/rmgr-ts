@@ -246,6 +246,8 @@ export function makeMatchResult(
   };
 }
 
+export const TEST_FILE_ID = "123e4567-e89b-42d3-a456-426614174000";
+
 export function makeReplay(
   overrides: Partial<SerializableReplay> = {},
 ): SerializableReplay {
@@ -254,6 +256,7 @@ export function makeReplay(
     goodName: "SmashRemix2.0.1",
     clientName: "RMG-K v0.9.16",
     recordedAtEpochMillis: 1_766_000_000_000,
+    fileId: TEST_FILE_ID,
     matchStart: makeMatchStart(),
     matchSettings: makeMatchSettings(),
     frames: [makeFrame(0), makeFrame(1), makeFrame(2)],
@@ -271,6 +274,7 @@ export function makeCoreOnlyReplay(
     goodName: "SomeOtherGame",
     clientName: "RMG-K v0.9.16",
     recordedAtEpochMillis: 1_766_000_000_000,
+    fileId: TEST_FILE_ID,
     matchStart: makeMatchStart(),
     frames: [
       makeFrame(0, [0, 1], [], 0, false),
