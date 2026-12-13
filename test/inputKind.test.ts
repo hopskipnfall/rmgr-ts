@@ -1,11 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { deflate, inflate } from "../src/compression.js";
-import {
-  EventCode,
-  HEADER_SIZE,
-  SMASH_64_FAMILY_VERSION,
-} from "../src/constants.js";
+import { EventCode, HEADER_SIZE } from "../src/constants.js";
 import { inputKind } from "../src/input.js";
 import { parseReplay } from "../src/parse.js";
 import { serializeReplay } from "../src/serialize.js";
@@ -66,7 +62,7 @@ async function makeWriterV6(flags: number): Promise<Uint8Array> {
   const file = new Uint8Array(HEADER_SIZE + compressed.byteLength);
   file.set(header, 0);
   const view = new DataView(file.buffer);
-  view.setUint16(5, SMASH_64_FAMILY_VERSION, true);
+  view.setUint16(5, 6, true);
   view.setUint32(0x80, newEvents.byteLength, true);
   view.setUint32(0x84, compressed.byteLength, true);
   file.set(compressed, HEADER_SIZE);

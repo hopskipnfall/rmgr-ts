@@ -4,6 +4,8 @@ import { fileIdToBytes } from "./fileId.js";
 import {
   CLIENT_NAME_WIDTH,
   EVENT_PAYLOAD_SIZES,
+  ITEM_NOT_HELD,
+  ITEM_UPDATE_SIZE_FAMILY_V7,
   EventCode,
   FORMAT_VERSION,
   GAME_FAMILY_WIDTH,
@@ -112,7 +114,12 @@ function writeEventPayloads(
   if (options.isSmash64) {
     entries.push(
       [EventCode.StateFrame, EVENT_PAYLOAD_SIZES[EventCode.StateFrame]],
-      [EventCode.ItemUpdate, EVENT_PAYLOAD_SIZES[EventCode.ItemUpdate]],
+      [
+        EventCode.ItemUpdate,
+        options.familyVersion >= 7
+          ? ITEM_UPDATE_SIZE_FAMILY_V7
+          : EVENT_PAYLOAD_SIZES[EventCode.ItemUpdate],
+      ],
       [
         EventCode.StageHazardUpdate,
         EVENT_PAYLOAD_SIZES[EventCode.StageHazardUpdate],
@@ -552,7 +559,11 @@ function writeStateFrame(w: BinaryWriter, state: StateFrame): void {
   w.writeF32(state.knockbackResist ?? 0);
 }
 
-function writeItemUpdate(w: BinaryWriter, item: ItemUpdate): void {
+function writeItemUpdate(
+  w: BinaryWriter,
+  item: ItemUpdate,
+  withHolderPort: boolean,
+): void {
   w.writeU8(EventCode.ItemUpdate);
   w.writeI32(item.frame);
   w.writeU32(item.objectAddress);
@@ -563,6 +574,22 @@ function writeItemUpdate(w: BinaryWriter, item: ItemUpdate): void {
   w.writeF32(item.positionZ);
   w.writeF32(item.scaleX ?? 0);
   w.writeF32(item.scaleY ?? 0);
+  if (withHolderPort) {
+    const holderPort = item.holderPort ?? ITEM_NOT_HELD;
+    if (!isValidHolderPort(holderPort)) {
+      throw new Error(
+        `invalid ItemUpdate.holderPort (${holderPort}): must be 0-3 or ${ITEM_NOT_HELD} (not held)`,
+      );
+    }
+    w.writeU8(holderPort);
+  }
+}
+
+function isValidHolderPort(value: number): boolean {
+  return (
+    Number.isInteger(value) &&
+    ((value >= 0 && value <= 3) || value === ITEM_NOT_HELD)
+  );
 }
 
 function writeStageHazardUpdate(
@@ -702,8 +729,13 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  *
  * Pass `gameFamily: "smash64"` (see `SMASH_64_FAMILY`) with `matchSettings`/
  * `matchResult` to write a `smash64` family file:
- * - `familyVersion` is written as `SMASH_64_FAMILY_VERSION` (`6`, raw
- *   controller input, writing the 100-byte `MatchSettings`) when
+ * - `familyVersion` is written as `SMASH_64_FAMILY_VERSION` (`7`: raw input
+ *   like 6, the 100-byte `MatchSettings`, and a 34-byte `ItemUpdate` with a
+ *   trailing `holderPort`) when any item sets `holderPort` or
+ *   `hasItemHolderData` is `true`. Items without a `holderPort` are written
+ *   as `0xFF` (not held). `inputKind: "processed"` or `hasRemixSettings`/
+ *   `hasPauseData: false` with this data throws;
+ * - `6` (raw controller input, writing the 100-byte `MatchSettings`) when
  *   `inputKind` is `"raw"` or `matchSettings.backupErrorFlags` is set. With
  *   `inputKind: "raw"` an unset `backupErrorFlags` is written as `0` (unknown
  *   is not representable). `inputKind: "processed"` with `backupErrorFlags`
@@ -871,9 +903,28 @@ export async function serializeReplay(
       'inputKind "processed" conflicts with matchSettings.backupErrorFlags: that byte exists only in raw-input (familyVersion 6) files',
     );
   }
+  const hasHolderPortItem =
+    isSmash64 &&
+    [...(replay.countdownFrames ?? []), ...replay.frames].some((f) =>
+      f.items?.some((item) => item.holderPort !== undefined),
+    );
+  if (isSmash64 && replay.hasItemHolderData === false && hasHolderPortItem) {
+    throw new Error(
+      "cannot set hasItemHolderData to false when an item sets holderPort",
+    );
+  }
+  const hasV7Data =
+    isSmash64 && (replay.hasItemHolderData === true || hasHolderPortItem);
+  if (hasV7Data && replay.inputKind === "processed") {
+    throw new Error(
+      'inputKind "processed" conflicts with ItemUpdate.holderPort/hasItemHolderData: familyVersion 7 files hold raw input',
+    );
+  }
+  // familyVersion 7 is raw like 6 (and carries everything v6 does).
   const hasV6Data =
     isSmash64 &&
-    (replay.inputKind === "raw" ||
+    (hasV7Data ||
+      replay.inputKind === "raw" ||
       replay.matchSettings?.backupErrorFlags !== undefined);
   const hasV5MatchSettings =
     replay.matchSettings?.sceneFrameCounter !== undefined ||
@@ -885,7 +936,7 @@ export async function serializeReplay(
     (hasRemixSettingsObj || hasV5MatchSettings)
   ) {
     throw new Error(
-      "cannot set hasRemixSettings to false when v5+ data (remixSettings, sceneFrameCounter, itemToggles, backupErrorFlags, or inputKind 'raw') is present",
+      "cannot set hasRemixSettings to false when v5+ data (remixSettings, sceneFrameCounter, itemToggles, backupErrorFlags, holderPort, or inputKind 'raw') is present",
     );
   }
 
@@ -915,13 +966,15 @@ export async function serializeReplay(
 
   const familyVersion = !isSmash64
     ? 0
-    : hasV6Data
+    : hasV7Data
       ? SMASH_64_FAMILY_VERSION
-      : hasV5Data
-        ? 5
-        : hasV4Data
-          ? 4
-          : 3;
+      : hasV6Data
+        ? 6
+        : hasV5Data
+          ? 5
+          : hasV4Data
+            ? 4
+            : 3;
 
   if (isSmash64 && replay.pauses) {
     const seenAfterFrames = new Set<number>();
@@ -1003,7 +1056,7 @@ export async function serializeReplay(
         writeRngSeed(eventStream, frame.frame, frame.rngSeed);
       }
       for (const item of frame.items ?? []) {
-        writeItemUpdate(eventStream, item);
+        writeItemUpdate(eventStream, item, familyVersion >= 7);
       }
       if (frame.hazardFlags) {
         writeStageHazardUpdate(eventStream, frame.frame, frame.hazardFlags);

@@ -8,6 +8,7 @@ import {
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
+  ITEM_UPDATE_SIZE_FAMILY_V7,
   ITEM_UPDATE_SIZE_WITHOUT_SCALE,
   MAGIC,
   MATCH_SETTINGS_SIZE_FAMILY_V1,
@@ -485,7 +486,8 @@ function parseMatchResult(reader: BinaryReader): MatchResult {
  * `declaredSize` is this file's own EventPayloads size for ItemUpdate: the
  * trailing scaleX/scaleY (v5 recorder schema 2+, v6 smash64 family v1+) are
  * only read when it includes them, so legacy v5 schema-1 files (25 bytes)
- * parse without them.
+ * parse without them; likewise `holderPort` (`smash64` family v7, 34 bytes)
+ * is only read when declared, so v6 and earlier files leave it `undefined`.
  */
 function parseItemUpdate(
   reader: BinaryReader,
@@ -510,7 +512,11 @@ function parseItemUpdate(
   if (declaredSize < ITEM_UPDATE_SIZE_WITHOUT_SCALE + 8) return item;
   const scaleX = reader.readF32();
   const scaleY = reader.readF32();
-  return { ...item, scaleX, scaleY };
+  if (declaredSize < ITEM_UPDATE_SIZE_FAMILY_V7) {
+    return { ...item, scaleX, scaleY };
+  }
+  const holderPort = reader.readU8();
+  return { ...item, scaleX, scaleY, holderPort };
 }
 
 function parseStageHazardUpdate(reader: BinaryReader): {
@@ -686,6 +692,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   let matchEnd: MatchEnd | undefined;
   let matchResult: MatchResult | null = null;
   let hasPauseData: boolean;
+  let hasItemHolderData: boolean;
   const frameEntries = new Map<number, Map<PortIndex, MutableFrameEntry>>();
   const itemsByFrame = new Map<number, ItemUpdate[]>();
   const hazardFlagsByFrame = new Map<number, number>();
@@ -802,6 +809,10 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     hasSaveData = declaredSizes.has(EventCode.SaveData);
     hasPauseData = isSmash64 && declaredSizes.has(EventCode.PauseFrame);
     hasRemixSettings = isSmash64 && declaredSizes.has(EventCode.RemixSettings);
+    hasItemHolderData =
+      isSmash64 &&
+      (declaredSizes.get(EventCode.ItemUpdate) ?? 0) >=
+        ITEM_UPDATE_SIZE_FAMILY_V7;
 
     const skipUnknownEvent = (code: number): void => {
       const size = declaredSizes.get(code);
@@ -1348,6 +1359,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     countdownFrames,
     pauses,
     hasPauseData,
+    hasItemHolderData,
     matchEnd,
     matchResult,
   };

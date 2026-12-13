@@ -166,10 +166,21 @@ for the mirror-image reason `parseReplay` is — compression via
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
 write a `smash64` family file:
 
-- `familyVersion` is written as `6` (`SMASH_64_FAMILY_VERSION`, raw controller
-  input, the highest `familyVersion` this package reads and writes) with the
-  100-byte `MatchSettings` layout (a trailing `backupErrorFlags` byte) when
-  `inputKind` is `"raw"` or `matchSettings.backupErrorFlags` is set. The
+- `familyVersion` is written as `7` (`SMASH_64_FAMILY_VERSION`, the highest
+  `familyVersion` this package reads and writes) with a 34-byte `ItemUpdate`
+  (a trailing `holderPort` byte) when any item sets `holderPort` or
+  `hasItemHolderData` is `true`. Version 7 is raw-input like 6 and carries
+  everything 6 does: the 100-byte `MatchSettings` (`backupErrorFlags` is
+  written as `0` when unset) and the v4/v5 events. Items that leave
+  `holderPort` unset are written as `0xFF` (not held). `inputKind:
+"processed"`, `hasItemHolderData: false` with a `holderPort` set, and
+  `hasRemixSettings`/`hasPauseData: false` all throw when version 7 is
+  required. A parsed v7 file with no items stays v7 only because
+  `hasItemHolderData` is forwarded; spreading the parsed replay does that.
+- `familyVersion` is written as `6` (raw controller input) with the 100-byte
+  `MatchSettings` layout (a trailing `backupErrorFlags` byte) when the replay
+  needs no version 7 data and `inputKind` is `"raw"` or
+  `matchSettings.backupErrorFlags` is set. The
   `SerializableReplay.inputKind` rules:
   - `"raw"` always writes `familyVersion` 6, writing
     `matchSettings.backupErrorFlags ?? 0` (`0` is written when the flags are
@@ -273,6 +284,7 @@ function getSaveData(
   frame?: number,
 ): Uint8Array | undefined;
 function getSeatedPorts(replay: Replay): readonly PortIndex[];
+function isItemHeld(item: ItemUpdate): boolean;
 ```
 
 For `smash64` `familyVersion` 5 `RemixSettings` (`0x0F`), typed accessors are
@@ -326,9 +338,32 @@ files (vanilla NA/JP, 19XXTE) declare `0x0F` (`hasRemixSettings: true`) with
 zero events (`remixSettings: null`). `getFrame` is O(n); prefer iterating
 `replay.frames` directly in a hot loop over the whole file.
 
-#### Raw vs processed input (`familyVersion` 6)
+#### Held items (`familyVersion` 7)
 
-From `smash64` `familyVersion` 6, every `InputFrame` (countdown, GO and ongoing
+From `smash64` `familyVersion` 7, `ItemUpdate.holderPort` is the port `0`-`3`
+of the fighter holding the item, or `0xFF` (`ITEM_NOT_HELD`) when it is not
+held; Weapons are always `0xFF`. It is `undefined` for older files, so
+"unknown" stays distinct from "not held". `isItemHeld(item)` is `true` only
+for a port `0`-`3`. **While an item is held its `positionX/Y/Z` are not world
+coordinates**: they are the item model's constant hand-local translate (about
+`(-69.8, 341.6, 113.8)` for Link's bomb), so place a held item at its holder's
+position instead. `scaleX`/`scaleY` are still the item's real scale. Held
+items are only recorded from version 7: older files drop Items within 10
+units of the origin as a held proxy, which missed Link's bomb, so a held bomb
+shows up in them at that bogus position. `replay.hasItemHolderData` is `true`
+for version 7 files.
+
+```ts
+for (const item of frame.items ?? []) {
+  const at = isItemHeld(item)
+    ? holderPosition(frame, item.holderPort!)
+    : { x: item.positionX, y: item.positionY };
+}
+```
+
+#### Raw vs processed input (`familyVersion` 6 and later)
+
+From `smash64` `familyVersion` 6 (and 7, which is raw too), every `InputFrame` (countdown, GO and ongoing
 frames, for every seated port) holds the **raw** controller state
 (`gSYControllerDevices`). In `familyVersion` 4-5, frames `<= 0` are raw but
 ongoing frames (`>= 1`) hold the game's **processed** fighter input (`R` also
@@ -375,7 +410,8 @@ replace it.
   `hasSaveData`, `malformedSaveDataKinds`, `matchSettings` (`null` if
   core-only), `remixSettings` (`null` if absent or non-Remix),
   `hasRemixSettings`, `frames` (`frame >= 0`), `countdownFrames` (`frame < 0`),
-  `pauses`, `hasPauseData`, `matchEnd`, `matchResult` (`null` if core-only).
+  `pauses`, `hasPauseData`, `hasItemHolderData`, `matchEnd`, `matchResult`
+  (`null` if core-only).
 - `SerializableReplay` — the subset `serializeReplay` needs; you never
   construct a `header` yourself.
 - Core: `MatchStart`, `SessionSettings` (`0x0A`), `CheatCode` (`0x0B`),

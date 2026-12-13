@@ -53,7 +53,7 @@ export const SMASH_64_FAMILY = "smash64";
  * Highest `ReplayHeader.familyVersion` this package reads and writes for
  * `SMASH_64_FAMILY` (`docs/RMGR_SPEC.md` §5).
  */
-export const SMASH_64_FAMILY_VERSION = 6;
+export const SMASH_64_FAMILY_VERSION = 7;
 
 export const EventCode = {
   EventPayloads: 0x01,
@@ -120,6 +120,19 @@ export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
  * v6 `smash64` files (family v1+) always write the full 33-byte layout.
  */
 export const ITEM_UPDATE_SIZE_WITHOUT_SCALE = 25;
+
+/**
+ * `ItemUpdate`'s payload size from `smash64` `familyVersion` 7: the 33-byte
+ * layout plus a trailing `holderPort` byte at offset `0x21`. Earlier files
+ * declare 33 and have no `holderPort`.
+ */
+export const ITEM_UPDATE_SIZE_FAMILY_V7 = 34;
+
+/**
+ * `ItemUpdate.holderPort` value meaning "not held by a fighter". Always
+ * written for Weapons and for Items that are not in a fighter's hand.
+ */
+export const ITEM_NOT_HELD = 0xff;
 
 /**
  * `StateFrame`'s legacy payload size (v5 recorder schema 1), ending after

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0
+
+### Added
+
+- **`smash64` `familyVersion` 7 support** (see `docs/RMGR_SPEC.md` §5.3 and §6 in the RMG-K repository). Bumped `SMASH_64_FAMILY_VERSION` to `7`. Files of `familyVersion` 3 to 6 still read and re-save byte-identically.
+- `ItemUpdate.holderPort`: the trailing `u8` at offset `0x21` (34-byte `ItemUpdate`), the port `0`-`3` of the fighter holding the item or `0xFF` (`ITEM_NOT_HELD`) when not held. `undefined` for files before `familyVersion` 7. While held, `positionX/Y/Z` are the item model's constant hand-local translate, not world coordinates: place the item at its holder. Held items are recorded from version 7; older files dropped Items near the origin and so show Link's held bomb at a bogus constant position.
+- `isItemHeld(item)`, `ITEM_NOT_HELD` and `ITEM_UPDATE_SIZE_FAMILY_V7` exports, and `Replay.hasItemHolderData` / `SerializableReplay.hasItemHolderData` (like `hasPauseData`, forward it when re-saving so a v7 file without items stays v7).
+- `serializeReplay` writes `familyVersion` 7 when any item sets `holderPort` or `hasItemHolderData` is `true`. Version 7 is raw input like 6 and implies everything 6 requires (`backupErrorFlags` is written as `0` when unset), so it throws with `inputKind: "processed"`, and with `hasRemixSettings: false` or `hasPauseData: false`. Items without `holderPort` are written as `0xFF`. `inputKind` and `deriveProcessedInput` treat version 7 as raw, as they already did for versions above 6.
+
 ## 2.1.1
 
 ### Added
