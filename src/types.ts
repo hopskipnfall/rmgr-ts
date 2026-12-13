@@ -88,7 +88,9 @@ export interface SessionSettings {
    * `.dylib` extension, e.g. `"mupen64plus-video-GLideN64"`. `""` when the
    * recorder did not know it. `undefined` when `SessionSettings` is 16 bytes
    * (files before `smash64` `familyVersion` 7), where it is unknown.
-   * ASCII, at most `PLUGIN_ID_WIDTH` (32) bytes. Setting any of the three
+   * UTF-8, at most `PLUGIN_ID_WIDTH` (32) bytes (a longer name is cut at a
+   * character boundary on write); case is preserved from the file name, so
+   * compare ids case-insensitively. Setting any of the three
    * plugin fields makes `serializeReplay` write the 81-byte event, and for a
    * `smash64` file `familyVersion` 7.
    */

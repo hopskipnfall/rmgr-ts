@@ -134,14 +134,32 @@ describe("SessionSettings plugin fields (familyVersion 7)", () => {
     expect(payload[0x30]).toBe(0);
   });
 
-  it("rejects non-ASCII, NUL, over-long names and a bad frameBufferEmulation", async () => {
-    for (const bad of ["é", "a\0b", "a".repeat(33)]) {
+  it("encodes UTF-8, cuts long names on a character boundary, rejects NUL and a bad frameBufferEmulation", async () => {
+    const utf8 = await parseReplay(
+      await serializeReplay(
+        smash({ ...BASE, gfxPlugin: "Gfx-é-日本", rspPlugin: "RSP-HLE" }),
+      ),
+    );
+    expect(utf8.sessionSettings?.gfxPlugin).toBe("Gfx-é-日本");
+    expect(utf8.sessionSettings?.rspPlugin).toBe("RSP-HLE");
+    // 31 ASCII bytes + a 2-byte character would straddle byte 32: cut before it.
+    const cut = await parseReplay(
+      await serializeReplay(
+        smash({ ...BASE, gfxPlugin: "a".repeat(31) + "é" }),
+      ),
+    );
+    expect(cut.sessionSettings?.gfxPlugin).toBe("a".repeat(31));
+    const long = await parseReplay(
+      await serializeReplay(smash({ ...BASE, rspPlugin: "b".repeat(40) })),
+    );
+    expect(long.sessionSettings?.rspPlugin).toBe("b".repeat(32));
+    for (const bad of ["a\0b"]) {
       await expect(
         serializeReplay(smash({ ...BASE, gfxPlugin: bad })),
       ).rejects.toThrow(/gfxPlugin/);
     }
     await expect(
-      serializeReplay(smash({ ...BASE, rspPlugin: "é" })),
+      serializeReplay(smash({ ...BASE, rspPlugin: "a\0" })),
     ).rejects.toThrow(/rspPlugin/);
     await expect(
       serializeReplay(

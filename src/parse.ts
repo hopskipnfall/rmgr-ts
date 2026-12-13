@@ -202,8 +202,8 @@ function parseSessionSettings(
     : { ...base, legacySaveLoadingDisabled: rawByte0F !== 0 };
   // The diagnostic fields exist only when the file declares the 81-byte event.
   if (declaredSize < SESSION_SETTINGS_SIZE_FAMILY_V7) return withSave;
-  const gfxPlugin = reader.readFixedString(PLUGIN_ID_WIDTH);
-  const rspPlugin = reader.readFixedString(PLUGIN_ID_WIDTH);
+  const gfxPlugin = reader.readFixedUtf8String(PLUGIN_ID_WIDTH);
+  const rspPlugin = reader.readFixedUtf8String(PLUGIN_ID_WIDTH);
   const frameBufferEmulation = reader.readU8();
   return { ...withSave, gfxPlugin, rspPlugin, frameBufferEmulation };
 }

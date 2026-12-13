@@ -211,7 +211,7 @@ Optional core events (`sessionSettings` `0x0A`, `cheatCodes` /
 `hasCheatCodeData` `0x0B`, and `saveData` / `hasSaveData` `0x0E`) are declared
 in `EventPayloads` and emitted immediately after `MatchStart` when present, for
 both `smash64` and core-only files. `SessionSettings` is 16 bytes, or 81 with
-the diagnostic `gfxPlugin`, `rspPlugin` (ASCII, at most 32 characters, file
+the diagnostic `gfxPlugin`, `rspPlugin` (UTF-8, at most 32 bytes, cut at a character boundary when longer, case preserved so compare case-insensitively; file
 name without directory or `.dll`/`.so`/`.dylib`; parsed by trimming at the
 first NUL) and `frameBufferEmulation` (`0` off, `1` on, `0xFF` unknown) at
 `0x10`, `0x30` and `0x50`; they are not known to affect Smash 64 gameplay and

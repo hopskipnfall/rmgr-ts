@@ -183,15 +183,11 @@ function hasPluginFields(settings: SessionSettings | null): boolean {
 
 function checkPluginId(name: string, value: string | undefined): string {
   const id = value ?? "";
-  // NUL would end the name early on read, so only 0x01-0x7F is accepted.
-  let valid = id.length <= PLUGIN_ID_WIDTH;
-  for (let i = 0; valid && i < id.length; i++) {
-    const code = id.charCodeAt(i);
-    valid = code >= 1 && code <= 0x7f;
-  }
-  if (!valid) {
+  // NUL would end the name early on read. A name longer than 32 UTF-8 bytes
+  // is cut at a character boundary by writeFixedString, as the C++ writer does.
+  if (id.includes("\0")) {
     throw new Error(
-      `invalid SessionSettings.${name} (${JSON.stringify(id)}): must be at most ${PLUGIN_ID_WIDTH} ASCII characters without NUL`,
+      `invalid SessionSettings.${name} (${JSON.stringify(id)}): must not contain NUL`,
     );
   }
   return id;
@@ -820,8 +816,8 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * `rspPlugin`, `frameBufferEmulation`, written as `""`/`""`/`0xFF` when
  * unset) in a `familyVersion` 7 file. Setting any of those three fields
  * therefore makes a `smash64` file version 7 (with all that implies), and
- * makes a core-only file's event 81 bytes. A plugin name must be at most 32
- * ASCII characters without NUL, else this throws.
+ * makes a core-only file's event 81 bytes. A plugin name is UTF-8, cut at 32
+ * bytes on a character boundary if longer; a name with NUL throws.
  * Omit `gameFamily`, `matchSettings`, and `matchResult` (or pass
  * `gameFamily: ""`) to write a core-only (game-agnostic) file - in that case
  * `familyVersion` is written as `0`, and every frame's `state`/`items`/
