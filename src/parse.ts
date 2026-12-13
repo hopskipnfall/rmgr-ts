@@ -9,6 +9,8 @@ import {
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
   ITEM_UPDATE_SIZE_FAMILY_V7,
+  PLUGIN_ID_WIDTH,
+  SESSION_SETTINGS_SIZE_FAMILY_V7,
   ITEM_UPDATE_SIZE_WITHOUT_SCALE,
   MAGIC,
   MATCH_SETTINGS_SIZE_FAMILY_V1,
@@ -175,6 +177,7 @@ function parseMatchStart(reader: BinaryReader): MatchStart {
 function parseSessionSettings(
   reader: BinaryReader,
   hasSaveData: boolean,
+  declaredSize: number,
 ): SessionSettings {
   const countPerOp = reader.readU32();
   const countPerOpDenomPot = reader.readU32();
@@ -194,9 +197,15 @@ function parseSessionSettings(
   // Per docs/RMGR_SPEC.md §4.4, byte 0x0F is `saveSource` when `SaveData`
   // (0x0E) is declared in `EventPayloads`, and the legacy `saveLoadingDisabled`
   // flag when `0x0A` is declared without `0x0E`.
-  return hasSaveData
+  const withSave: SessionSettings = hasSaveData
     ? { ...base, saveSource: rawByte0F }
     : { ...base, legacySaveLoadingDisabled: rawByte0F !== 0 };
+  // The diagnostic fields exist only when the file declares the 81-byte event.
+  if (declaredSize < SESSION_SETTINGS_SIZE_FAMILY_V7) return withSave;
+  const gfxPlugin = reader.readFixedString(PLUGIN_ID_WIDTH);
+  const rspPlugin = reader.readFixedString(PLUGIN_ID_WIDTH);
+  const frameBufferEmulation = reader.readU8();
+  return { ...withSave, gfxPlugin, rspPlugin, frameBufferEmulation };
 }
 
 function parseCheatCode(reader: BinaryReader): CheatCode {
@@ -879,7 +888,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
             "SessionSettings",
           );
           sessionSettings = readKnownPayload(reader, sessionSettingsSize, (r) =>
-            parseSessionSettings(r, hasSaveData),
+            parseSessionSettings(r, hasSaveData, sessionSettingsSize),
           );
           break;
         }

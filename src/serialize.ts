@@ -5,7 +5,10 @@ import {
   CLIENT_NAME_WIDTH,
   EVENT_PAYLOAD_SIZES,
   ITEM_NOT_HELD,
+  FRAME_BUFFER_EMULATION_UNKNOWN,
   ITEM_UPDATE_SIZE_FAMILY_V7,
+  PLUGIN_ID_WIDTH,
+  SESSION_SETTINGS_SIZE_FAMILY_V7,
   EventCode,
   FORMAT_VERSION,
   GAME_FAMILY_WIDTH,
@@ -82,6 +85,7 @@ interface EventPayloadsOptions {
   readonly isSmash64: boolean;
   readonly familyVersion: number;
   readonly includeSessionSettings: boolean;
+  readonly extendedSessionSettings: boolean;
   readonly includeCheatCode: boolean;
   readonly includeSaveData: boolean;
 }
@@ -99,7 +103,9 @@ function writeEventPayloads(
   if (options.includeSessionSettings) {
     entries.push([
       EventCode.SessionSettings,
-      EVENT_PAYLOAD_SIZES[EventCode.SessionSettings],
+      options.extendedSessionSettings
+        ? SESSION_SETTINGS_SIZE_FAMILY_V7
+        : EVENT_PAYLOAD_SIZES[EventCode.SessionSettings],
     ]);
   }
   if (options.includeCheatCode) {
@@ -166,10 +172,54 @@ function writeMatchStart(w: BinaryWriter, matchStart: MatchStart): void {
   }
 }
 
+function hasPluginFields(settings: SessionSettings | null): boolean {
+  return (
+    settings !== null &&
+    (settings.gfxPlugin !== undefined ||
+      settings.rspPlugin !== undefined ||
+      settings.frameBufferEmulation !== undefined)
+  );
+}
+
+function checkPluginId(name: string, value: string | undefined): string {
+  const id = value ?? "";
+  // NUL would end the name early on read, so only 0x01-0x7F is accepted.
+  let valid = id.length <= PLUGIN_ID_WIDTH;
+  for (let i = 0; valid && i < id.length; i++) {
+    const code = id.charCodeAt(i);
+    valid = code >= 1 && code <= 0x7f;
+  }
+  if (!valid) {
+    throw new Error(
+      `invalid SessionSettings.${name} (${JSON.stringify(id)}): must be at most ${PLUGIN_ID_WIDTH} ASCII characters without NUL`,
+    );
+  }
+  return id;
+}
+
 function writeSessionSettings(
   w: BinaryWriter,
   settings: SessionSettings,
+  extended: boolean,
 ): void {
+  const gfxPlugin = extended
+    ? checkPluginId("gfxPlugin", settings.gfxPlugin)
+    : "";
+  const rspPlugin = extended
+    ? checkPluginId("rspPlugin", settings.rspPlugin)
+    : "";
+  const frameBufferEmulation =
+    settings.frameBufferEmulation ?? FRAME_BUFFER_EMULATION_UNKNOWN;
+  if (extended && !isValidU8(frameBufferEmulation)) {
+    throw new Error(
+      `invalid SessionSettings.frameBufferEmulation (${frameBufferEmulation}): must be an integer in 0..${MAX_U8}`,
+    );
+  }
+  if (!extended && hasPluginFields(settings)) {
+    throw new Error(
+      "SessionSettings plugin fields cannot be written below familyVersion 7",
+    );
+  }
   if (!isValidU32(settings.countPerOp)) {
     throw new Error(
       `invalid SessionSettings.countPerOp (${settings.countPerOp}): must be an integer in 0..${MAX_U32}`,
@@ -211,6 +261,11 @@ function writeSessionSettings(
   w.writeU8(settings.saveType);
   w.writeU8(settings.randomizeInterrupt ? 1 : 0);
   w.writeU8(byte0F);
+  if (extended) {
+    w.writeFixedString(gfxPlugin, PLUGIN_ID_WIDTH);
+    w.writeFixedString(rspPlugin, PLUGIN_ID_WIDTH);
+    w.writeU8(frameBufferEmulation);
+  }
 }
 
 function writeCheatCode(w: BinaryWriter, cheat: CheatCode): void {
@@ -761,6 +816,12 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * `SaveSource.Own` (`0`). Passing `remixSettings` whose `malformedKinds`
  * contains `1` or `2` throws rather than silently dropping those kinds;
  * `malformedKinds` containing `0` emits `kind 0` as `totalCount = 0`.
+ * `sessionSettings` is 16 bytes, except 81 bytes (appended `gfxPlugin`,
+ * `rspPlugin`, `frameBufferEmulation`, written as `""`/`""`/`0xFF` when
+ * unset) in a `familyVersion` 7 file. Setting any of those three fields
+ * therefore makes a `smash64` file version 7 (with all that implies), and
+ * makes a core-only file's event 81 bytes. A plugin name must be at most 32
+ * ASCII characters without NUL, else this throws.
  * Omit `gameFamily`, `matchSettings`, and `matchResult` (or pass
  * `gameFamily: ""`) to write a core-only (game-agnostic) file - in that case
  * `familyVersion` is written as `0`, and every frame's `state`/`items`/
@@ -908,16 +969,23 @@ export async function serializeReplay(
     [...(replay.countdownFrames ?? []), ...replay.frames].some((f) =>
       f.items?.some((item) => item.holderPort !== undefined),
     );
-  if (isSmash64 && replay.hasItemHolderData === false && hasHolderPortItem) {
+  if (
+    isSmash64 &&
+    replay.hasItemHolderData === false &&
+    (hasHolderPortItem || hasPluginFields(sessionSettings))
+  ) {
     throw new Error(
-      "cannot set hasItemHolderData to false when an item sets holderPort",
+      "cannot set hasItemHolderData to false when v7 data (an item holderPort, or SessionSettings gfxPlugin/rspPlugin/frameBufferEmulation) is present",
     );
   }
   const hasV7Data =
-    isSmash64 && (replay.hasItemHolderData === true || hasHolderPortItem);
+    isSmash64 &&
+    (replay.hasItemHolderData === true ||
+      hasHolderPortItem ||
+      hasPluginFields(sessionSettings));
   if (hasV7Data && replay.inputKind === "processed") {
     throw new Error(
-      'inputKind "processed" conflicts with ItemUpdate.holderPort/hasItemHolderData: familyVersion 7 files hold raw input',
+      'inputKind "processed" conflicts with ItemUpdate.holderPort/hasItemHolderData/SessionSettings plugin fields: familyVersion 7 files hold raw input',
     );
   }
   // familyVersion 7 is raw like 6 (and carries everything v6 does).
@@ -936,7 +1004,7 @@ export async function serializeReplay(
     (hasRemixSettingsObj || hasV5MatchSettings)
   ) {
     throw new Error(
-      "cannot set hasRemixSettings to false when v5+ data (remixSettings, sceneFrameCounter, itemToggles, backupErrorFlags, holderPort, or inputKind 'raw') is present",
+      "cannot set hasRemixSettings to false when v5+ data (remixSettings, sceneFrameCounter, itemToggles, backupErrorFlags, holderPort, plugin fields, or inputKind 'raw') is present",
     );
   }
 
@@ -988,6 +1056,14 @@ export async function serializeReplay(
     }
   }
 
+  // 81-byte SessionSettings: always in a smash64 familyVersion 7 file (as the
+  // C++ writer does, defaulting the plugin fields to "" and 0xFF), and in a
+  // core-only file only when a plugin field is set (parsed 81-byte events
+  // always carry all three).
+  const extendedSessionSettings =
+    sessionSettings !== null &&
+    (isSmash64 ? familyVersion >= 7 : hasPluginFields(sessionSettings));
+
   // string -> v7 with that id; null -> v6 (no id).
   const fileIdBytes =
     replay.fileId === null ? null : fileIdToBytes(replay.fileId);
@@ -998,12 +1074,13 @@ export async function serializeReplay(
     isSmash64,
     familyVersion,
     includeSessionSettings: sessionSettings !== null,
+    extendedSessionSettings,
     includeCheatCode,
     includeSaveData,
   });
   writeMatchStart(eventStream, replay.matchStart);
   if (sessionSettings !== null) {
-    writeSessionSettings(eventStream, sessionSettings);
+    writeSessionSettings(eventStream, sessionSettings, extendedSessionSettings);
   }
   for (const cheat of replay.cheatCodes ?? []) {
     writeCheatCode(eventStream, cheat);

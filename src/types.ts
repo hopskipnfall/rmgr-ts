@@ -82,6 +82,26 @@ export interface SessionSettings {
    * serializing.
    */
   readonly legacySaveLoadingDisabled?: boolean;
+  /**
+   * The graphics plugin in use, for diagnosis only (not known to affect
+   * Smash 64 gameplay): its file name without directory or `.dll`/`.so`/
+   * `.dylib` extension, e.g. `"mupen64plus-video-GLideN64"`. `""` when the
+   * recorder did not know it. `undefined` when `SessionSettings` is 16 bytes
+   * (files before `smash64` `familyVersion` 7), where it is unknown.
+   * ASCII, at most `PLUGIN_ID_WIDTH` (32) bytes. Setting any of the three
+   * plugin fields makes `serializeReplay` write the 81-byte event, and for a
+   * `smash64` file `familyVersion` 7.
+   */
+  readonly gfxPlugin?: string;
+  /** The RSP plugin in use, in the same form as `gfxPlugin`. */
+  readonly rspPlugin?: string;
+  /**
+   * Whether the graphics plugin's frame buffer emulation was on: `0` off, `1`
+   * on, `FRAME_BUFFER_EMULATION_UNKNOWN` (`0xFF`) when unknown or not
+   * applicable. `undefined` when `SessionSettings` is 16 bytes. Written as
+   * `0xFF` when the 81-byte event is written without a value.
+   */
+  readonly frameBufferEmulation?: number;
 }
 
 /**
@@ -851,7 +871,8 @@ export interface Replay {
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
  * `matchSettings`/`matchResult`) to write a `smash64`-family file:
  * - `familyVersion` 7 (raw input like 6, plus `ItemUpdate.holderPort`) when
- *   any item sets `holderPort` or `hasItemHolderData` is `true`;
+ *   any item sets `holderPort`, `hasItemHolderData` is `true`, or
+ *   `sessionSettings` sets `gfxPlugin`/`rspPlugin`/`frameBufferEmulation`;
  * - `familyVersion` 6 (raw controller input) when `inputKind` is `"raw"` or
  *   `matchSettings.backupErrorFlags !== undefined`;
  * - `familyVersion` 5 when no v6 data is present but v5 data (`hasRemixSettings: true`,
@@ -888,7 +909,9 @@ export interface SerializableReplay {
   readonly fileId: string | null;
   readonly matchStart: MatchStart;
   /**
-   * Optional core `SessionSettings` (`0x0A`, 16 bytes) event. Written
+   * Optional core `SessionSettings` (`0x0A`) event: 16 bytes, or 81 with
+   * `gfxPlugin`/`rspPlugin`/`frameBufferEmulation` (see
+   * `serializeReplay` for when). Written
    * immediately after `MatchStart` when non-null. Non-legacy `SessionSettings`
    * (where `legacySaveLoadingDisabled` is omitted) always declares `SaveData`
    * (`0x0E`) in `EventPayloads` per `docs/RMGR_SPEC.md` §4.4, defaulting

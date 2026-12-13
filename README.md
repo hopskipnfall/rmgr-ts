@@ -210,8 +210,18 @@ write a `smash64` family file:
 Optional core events (`sessionSettings` `0x0A`, `cheatCodes` /
 `hasCheatCodeData` `0x0B`, and `saveData` / `hasSaveData` `0x0E`) are declared
 in `EventPayloads` and emitted immediately after `MatchStart` when present, for
-both `smash64` and core-only files. `SessionSettings` is always 16 bytes: for
-non-legacy `sessionSettings` (when `legacySaveLoadingDisabled` is omitted),
+both `smash64` and core-only files. `SessionSettings` is 16 bytes, or 81 with
+the diagnostic `gfxPlugin`, `rspPlugin` (ASCII, at most 32 characters, file
+name without directory or `.dll`/`.so`/`.dylib`; parsed by trimming at the
+first NUL) and `frameBufferEmulation` (`0` off, `1` on, `0xFF` unknown) at
+`0x10`, `0x30` and `0x50`; they are not known to affect Smash 64 gameplay and
+are `undefined` for 16-byte files. The event is 81 bytes in every `smash64`
+`familyVersion` 7 file (unset fields are written as `""` and `0xFF`, like the
+C++ writer), and setting any of the three fields on a `smash64` replay makes it
+version 7 with everything that implies. In a core-only file it is 81 bytes only
+when a plugin field is set, and a parsed 81-byte event re-saves as 81. Version
+3 to 6 files re-save as 16 bytes, and plugin fields on them cannot be written.
+For non-legacy `sessionSettings` (when `legacySaveLoadingDisabled` is omitted),
 omitting `saveSource` defaults byte `0x0F` to `SaveSource.Own` (`0`), and
 `serializeReplay` always declares `SaveData` (`0x0E`) in `EventPayloads` (even
 when zero `SaveData` events are written) per `docs/RMGR_SPEC.md` §4.4. When

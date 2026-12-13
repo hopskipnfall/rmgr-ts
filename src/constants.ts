@@ -129,6 +129,19 @@ export const ITEM_UPDATE_SIZE_WITHOUT_SCALE = 25;
 export const ITEM_UPDATE_SIZE_FAMILY_V7 = 34;
 
 /**
+ * `SessionSettings`' payload size from `smash64` `familyVersion` 7: the
+ * 16-byte layout plus `gfxPlugin` (`0x10`), `rspPlugin` (`0x30`) and
+ * `frameBufferEmulation` (`0x50`). Files declaring 16 have none of them.
+ */
+export const SESSION_SETTINGS_SIZE_FAMILY_V7 = 81;
+
+/** Width of `SessionSettings.gfxPlugin` and `rspPlugin`, in bytes. */
+export const PLUGIN_ID_WIDTH = 32;
+
+/** `SessionSettings.frameBufferEmulation` value: unknown or not applicable. */
+export const FRAME_BUFFER_EMULATION_UNKNOWN = 0xff;
+
+/**
  * `ItemUpdate.holderPort` value meaning "not held by a fighter". Always
  * written for Weapons and for Items that are not in a fighter's hand.
  */
