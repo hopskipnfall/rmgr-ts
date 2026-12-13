@@ -26,9 +26,9 @@ export interface ControllerInput {
  * `frame` uses the `InputFrame.frame` numbering (negative = pre-match
  * countdown). Per `docs/RMGR_SPEC.md` §4.2:
  * - non-`smash64` files: `"raw"` (the default meaning);
- * - `smash64` `familyVersion` >= 6: `"raw"` on every frame (versions above 6
- *   that this library has never seen are assumed raw too, unless a later
- *   `docs/RMGR_SPEC.md` says otherwise);
+ * - `smash64` `familyVersion` >= 6: `"raw"` on every frame (version 7 is raw like 6, and
+ *   versions above 7 that this library has never seen are assumed raw too,
+ *   unless a later `docs/RMGR_SPEC.md` says otherwise);
  * - `familyVersion` 4-5: `"raw"` for `frame <= 0`, `"processed"` for
  *   `frame >= 1`;
  * - `familyVersion` <= 3 (including legacy format v5 files, whose header has

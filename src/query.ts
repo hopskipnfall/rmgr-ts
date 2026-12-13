@@ -2,11 +2,24 @@ import { teamColorForTeam } from "./lookups.js";
 import type {
   Frame,
   FramePortData,
+  ItemUpdate,
   PauseFrame,
   PauseSpan,
   PortIndex,
   Replay,
 } from "./types.js";
+
+/**
+ * `true` when `item` is carried by a fighter (`holderPort` is a port `0`-`3`).
+ * `false` when it is not held, and also `false` when `holderPort` is
+ * `undefined` (a file before `smash64` `familyVersion` 7, where whether the
+ * item was held is unknown). While `true`, `item.positionX/Y/Z` are not world
+ * coordinates: draw the item at `item.holderPort`'s position
+ * (`docs/RMGR_SPEC.md` §5.3).
+ */
+export function isItemHeld(item: ItemUpdate): boolean {
+  return item.holderPort !== undefined && item.holderPort < 4;
+}
 
 const PORT_ORDER: readonly PortIndex[] = [0, 1, 2, 3];
 

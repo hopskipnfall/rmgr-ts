@@ -8,6 +8,9 @@ import {
   GAME_FAMILY_WIDTH,
   GOOD_NAME_WIDTH,
   HEADER_SIZE,
+  ITEM_UPDATE_SIZE_FAMILY_V7,
+  PLUGIN_ID_WIDTH,
+  SESSION_SETTINGS_SIZE_FAMILY_V7,
   ITEM_UPDATE_SIZE_WITHOUT_SCALE,
   MAGIC,
   MATCH_SETTINGS_SIZE_FAMILY_V1,
@@ -174,6 +177,7 @@ function parseMatchStart(reader: BinaryReader): MatchStart {
 function parseSessionSettings(
   reader: BinaryReader,
   hasSaveData: boolean,
+  declaredSize: number,
 ): SessionSettings {
   const countPerOp = reader.readU32();
   const countPerOpDenomPot = reader.readU32();
@@ -193,9 +197,15 @@ function parseSessionSettings(
   // Per docs/RMGR_SPEC.md §4.4, byte 0x0F is `saveSource` when `SaveData`
   // (0x0E) is declared in `EventPayloads`, and the legacy `saveLoadingDisabled`
   // flag when `0x0A` is declared without `0x0E`.
-  return hasSaveData
+  const withSave: SessionSettings = hasSaveData
     ? { ...base, saveSource: rawByte0F }
     : { ...base, legacySaveLoadingDisabled: rawByte0F !== 0 };
+  // The diagnostic fields exist only when the file declares the 81-byte event.
+  if (declaredSize < SESSION_SETTINGS_SIZE_FAMILY_V7) return withSave;
+  const gfxPlugin = reader.readFixedUtf8String(PLUGIN_ID_WIDTH);
+  const rspPlugin = reader.readFixedUtf8String(PLUGIN_ID_WIDTH);
+  const frameBufferEmulation = reader.readU8();
+  return { ...withSave, gfxPlugin, rspPlugin, frameBufferEmulation };
 }
 
 function parseCheatCode(reader: BinaryReader): CheatCode {
@@ -485,7 +495,8 @@ function parseMatchResult(reader: BinaryReader): MatchResult {
  * `declaredSize` is this file's own EventPayloads size for ItemUpdate: the
  * trailing scaleX/scaleY (v5 recorder schema 2+, v6 smash64 family v1+) are
  * only read when it includes them, so legacy v5 schema-1 files (25 bytes)
- * parse without them.
+ * parse without them; likewise `holderPort` (`smash64` family v7, 34 bytes)
+ * is only read when declared, so v6 and earlier files leave it `undefined`.
  */
 function parseItemUpdate(
   reader: BinaryReader,
@@ -510,7 +521,11 @@ function parseItemUpdate(
   if (declaredSize < ITEM_UPDATE_SIZE_WITHOUT_SCALE + 8) return item;
   const scaleX = reader.readF32();
   const scaleY = reader.readF32();
-  return { ...item, scaleX, scaleY };
+  if (declaredSize < ITEM_UPDATE_SIZE_FAMILY_V7) {
+    return { ...item, scaleX, scaleY };
+  }
+  const holderPort = reader.readU8();
+  return { ...item, scaleX, scaleY, holderPort };
 }
 
 function parseStageHazardUpdate(reader: BinaryReader): {
@@ -686,6 +701,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   let matchEnd: MatchEnd | undefined;
   let matchResult: MatchResult | null = null;
   let hasPauseData: boolean;
+  let hasItemHolderData: boolean;
   const frameEntries = new Map<number, Map<PortIndex, MutableFrameEntry>>();
   const itemsByFrame = new Map<number, ItemUpdate[]>();
   const hazardFlagsByFrame = new Map<number, number>();
@@ -802,6 +818,10 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     hasSaveData = declaredSizes.has(EventCode.SaveData);
     hasPauseData = isSmash64 && declaredSizes.has(EventCode.PauseFrame);
     hasRemixSettings = isSmash64 && declaredSizes.has(EventCode.RemixSettings);
+    hasItemHolderData =
+      isSmash64 &&
+      (declaredSizes.get(EventCode.ItemUpdate) ?? 0) >=
+        ITEM_UPDATE_SIZE_FAMILY_V7;
 
     const skipUnknownEvent = (code: number): void => {
       const size = declaredSizes.get(code);
@@ -868,7 +888,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
             "SessionSettings",
           );
           sessionSettings = readKnownPayload(reader, sessionSettingsSize, (r) =>
-            parseSessionSettings(r, hasSaveData),
+            parseSessionSettings(r, hasSaveData, sessionSettingsSize),
           );
           break;
         }
@@ -1348,6 +1368,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     countdownFrames,
     pauses,
     hasPauseData,
+    hasItemHolderData,
     matchEnd,
     matchResult,
   };

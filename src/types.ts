@@ -82,6 +82,28 @@ export interface SessionSettings {
    * serializing.
    */
   readonly legacySaveLoadingDisabled?: boolean;
+  /**
+   * The graphics plugin in use, for diagnosis only (not known to affect
+   * Smash 64 gameplay): its file name without directory or `.dll`/`.so`/
+   * `.dylib` extension, e.g. `"mupen64plus-video-GLideN64"`. `""` when the
+   * recorder did not know it. `undefined` when `SessionSettings` is 16 bytes
+   * (files before `smash64` `familyVersion` 7), where it is unknown.
+   * UTF-8, at most `PLUGIN_ID_WIDTH` (32) bytes (a longer name is cut at a
+   * character boundary on write); case is preserved from the file name, so
+   * compare ids case-insensitively. Setting any of the three
+   * plugin fields makes `serializeReplay` write the 81-byte event, and for a
+   * `smash64` file `familyVersion` 7.
+   */
+  readonly gfxPlugin?: string;
+  /** The RSP plugin in use, in the same form as `gfxPlugin`. */
+  readonly rspPlugin?: string;
+  /**
+   * Whether the graphics plugin's frame buffer emulation was on: `0` off, `1`
+   * on, `FRAME_BUFFER_EMULATION_UNKNOWN` (`0xFF`) when unknown or not
+   * applicable. `undefined` when `SessionSettings` is 16 bytes. Written as
+   * `0xFF` when the 81-byte event is written without a value.
+   */
+  readonly frameBufferEmulation?: number;
 }
 
 /**
@@ -458,6 +480,27 @@ export interface ItemUpdate {
    */
   readonly scaleX?: number;
   readonly scaleY?: number;
+  /**
+   * Port `0`-`3` of the fighter holding this Item, or `ITEM_NOT_HELD` (`0xFF`)
+   * when it is not held (always `0xFF` for Weapons). Present from `smash64`
+   * `familyVersion` 7; `undefined` for older files, whose `ItemUpdate` has no
+   * such byte (so "unknown" is distinct from "not held"). Use `isItemHeld`
+   * rather than comparing against `0xFF` yourself.
+   *
+   * **While held, `positionX/Y/Z` are NOT world coordinates**: the item model
+   * is re-parented onto the holder's hand joint, so they are a constant
+   * hand-local translate per item kind (about `(-69.8, 341.6, 113.8)` for
+   * Link's bomb). Draw a held item at the holder's own position instead.
+   * `scaleX`/`scaleY` are the item's real scale (the child DObj's when
+   * readable, otherwise the hand joint's). Files before version 7
+   * dropped Items within 10 units of the origin as a "held" proxy, so held
+   * Link bombs appear in them at that bogus position
+   * (`docs/RMGR_SPEC.md` §5.3).
+   *
+   * `serializeReplay` writes `familyVersion` 7 when any item sets this, which
+   * requires `inputKind: "raw"` and then requires every item to set it.
+   */
+  readonly holderPort?: number;
 }
 
 /**
@@ -811,6 +854,15 @@ export interface Replay {
    * `Replay` isn't forced to specify it; `parseReplay` always populates it.
    */
   readonly hasPauseData?: boolean;
+  /**
+   * `true` when the file is a `smash64` recording whose `EventPayloads`
+   * declared a 34-byte `ItemUpdate` (`familyVersion` >= 7), meaning every
+   * `ItemUpdate.holderPort` is populated and a recording with no items is still
+   * a v7 file. `false` otherwise. Declared optional only so code that
+   * hand-constructs a `Replay` isn't forced to specify it; `parseReplay`
+   * always populates it.
+   */
+  readonly hasItemHolderData?: boolean;
   readonly matchEnd: MatchEnd;
   /** `null` when `header.gameFamily` is `""` or not `"smash64"` (core-only / unrecognized game family). */
   readonly matchResult: MatchResult | null;
@@ -821,6 +873,9 @@ export interface Replay {
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
  * `matchSettings`/`matchResult`) to write a `smash64`-family file:
+ * - `familyVersion` 7 (raw input like 6, plus `ItemUpdate.holderPort`; needs
+ *   `inputKind: "raw"`) when any item sets `holderPort`, `hasItemHolderData` is `true`, or
+ *   `sessionSettings` sets `gfxPlugin`/`rspPlugin`/`frameBufferEmulation`;
  * - `familyVersion` 6 (raw controller input) when `inputKind` is `"raw"` or
  *   `matchSettings.backupErrorFlags !== undefined`;
  * - `familyVersion` 5 when no v6 data is present but v5 data (`hasRemixSettings: true`,
@@ -857,7 +912,9 @@ export interface SerializableReplay {
   readonly fileId: string | null;
   readonly matchStart: MatchStart;
   /**
-   * Optional core `SessionSettings` (`0x0A`, 16 bytes) event. Written
+   * Optional core `SessionSettings` (`0x0A`) event: 16 bytes, or 81 with
+   * `gfxPlugin`/`rspPlugin`/`frameBufferEmulation` (see
+   * `serializeReplay` for when). Written
    * immediately after `MatchStart` when non-null. Non-legacy `SessionSettings`
    * (where `legacySaveLoadingDisabled` is omitted) always declares `SaveData`
    * (`0x0E`) in `EventPayloads` per `docs/RMGR_SPEC.md` §4.4, defaulting
@@ -883,21 +940,29 @@ export interface SerializableReplay {
   /**
    * Which representation the `InputFrame`s you pass hold, for `smash64` files
    * (see `InputKind` and `docs/RMGR_SPEC.md` §4.2). Ignored for core-only files.
-   * - `"raw"`: writes `familyVersion` 6 (raw controller input), writing
+   * - `"raw"`: writes `familyVersion` 6 (raw controller input), or 7 when the
+   *   replay carries v7 data (an item `holderPort`, `hasItemHolderData: true`
+   *   or a `SessionSettings` plugin field), writing
    *   `matchSettings.backupErrorFlags ?? 0`. `0` is written when the flags are
    *   unknown, so only pass `"raw"` for input that really is raw. Use it for a
    *   replay built from scratch (a converter), or to keep a parsed
    *   `familyVersion` 6 replay at 6 even if `backupErrorFlags` was dropped.
    * - `"processed"`: writes `familyVersion` 5 or lower, as when omitted, and
    *   throws if `matchSettings.backupErrorFlags` is set, since that byte only
-   *   exists in raw (`familyVersion` 6) files.
+   *   exists in raw (`familyVersion` 6+) files, or if the replay carries v7
+   *   data (an item `holderPort`, `hasItemHolderData: true`, or a
+   *   `SessionSettings` `gfxPlugin`/`rspPlugin`/`frameBufferEmulation`).
    * - omitted: `familyVersion` 6 iff `matchSettings.backupErrorFlags` is set,
    *   otherwise the version implied by the other fields (the 2.1.0 behavior,
-   *   so existing callers are unaffected).
+   *   so existing callers are unaffected). v7 data throws without `"raw"`,
+   *   since a replay parsed from a pre-v7 file may hold processed input.
    *
    * When re-saving a parsed replay, forward
    * `inputKind: parsed.header.familyVersion >= 6 ? "raw" : undefined` so a
-   * `familyVersion` 6 file cannot silently downgrade to 5.
+   * `familyVersion` 6 or 7 file cannot silently downgrade to 5. This is
+   * required for `familyVersion` 7, which is raw like 6; a parsed v7 file is
+   * kept at 7 by `hasItemHolderData`, which spreading the parsed replay
+   * forwards. A pre-v7 replay cannot be upgraded by adding v7 data.
    */
   readonly inputKind?: InputKind;
   /**
@@ -940,6 +1005,16 @@ export interface SerializableReplay {
    * relabeling v3 processed frame-0 inputs as raw v4 inputs.
    */
   readonly hasPauseData?: boolean;
+  /**
+   * Forward `replay.hasItemHolderData` when re-serializing a parsed replay.
+   * When `true` (or when any item sets `holderPort`), `serializeReplay`
+   * writes `familyVersion` 7 with a 34-byte `ItemUpdate`. This keeps a v7
+   * file with no items at v7. Needs `inputKind: "raw"` (else throws), and every
+   * item must then set `holderPort`. Incompatible with
+   * `hasRemixSettings: false` and `hasPauseData: false`. `false` with a
+   * `holderPort` or `SessionSettings` plugin field present throws.
+   */
+  readonly hasItemHolderData?: boolean;
   readonly matchEnd: MatchEnd;
   readonly matchResult?: MatchResult | null;
 }

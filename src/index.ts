@@ -10,6 +10,7 @@ export {
   getPortTimeline,
   getSaveData,
   getSeatedPorts,
+  isItemHeld,
 } from "./query.js";
 export type { PortFrame } from "./query.js";
 export { deriveProcessedInput, inputKind } from "./input.js";
@@ -44,6 +45,11 @@ export {
   FORMAT_VERSION,
   HazardFlag,
   MAGIC,
+  FRAME_BUFFER_EMULATION_UNKNOWN,
+  ITEM_NOT_HELD,
+  PLUGIN_ID_WIDTH,
+  SESSION_SETTINGS_SIZE_FAMILY_V7,
+  ITEM_UPDATE_SIZE_FAMILY_V7,
   MATCH_SETTINGS_SIZE_FAMILY_V1,
   MATCH_SETTINGS_SIZE_FAMILY_V2,
   MATCH_SETTINGS_SIZE_FAMILY_V3,

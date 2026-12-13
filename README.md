@@ -166,21 +166,42 @@ for the mirror-image reason `parseReplay` is — compression via
 Pass `gameFamily: SMASH_64_FAMILY` with `matchSettings`/`matchResult` to
 write a `smash64` family file:
 
-- `familyVersion` is written as `6` (`SMASH_64_FAMILY_VERSION`, raw controller
-  input, the highest `familyVersion` this package reads and writes) with the
-  100-byte `MatchSettings` layout (a trailing `backupErrorFlags` byte) when
-  `inputKind` is `"raw"` or `matchSettings.backupErrorFlags` is set. The
+- `familyVersion` is written as `7` (`SMASH_64_FAMILY_VERSION`, the highest
+  `familyVersion` this package reads and writes) with a 34-byte `ItemUpdate`
+  (a trailing `holderPort` byte) and the 81-byte `SessionSettings` when any
+  item sets `holderPort`, `hasItemHolderData` is `true`, or `sessionSettings`
+  sets `gfxPlugin`/`rspPlugin`/`frameBufferEmulation`. **Version 7 requires
+  `inputKind: "raw"`**: without it `serializeReplay` throws, naming the field
+  that asked for version 7, because version 7 holds raw input and a replay
+  parsed from an older file may hold processed input. Version 7 also
+  requires every item to set `holderPort` (`0`-`3`, or `0xFF` for not held),
+  so items from a pre-v7 file cannot be silently stamped as not held. It
+  carries everything 6 does: the 100-byte `MatchSettings`
+  (`backupErrorFlags` is written as `0` when unset) and the v4/v5 events.
+  `hasItemHolderData: false`, `hasRemixSettings: false` and
+  `hasPauseData: false` all throw when version 7 is required. To re-save a
+  parsed file, forward `inputKind: parsed.header.familyVersion >= 6 ? "raw" :
+undefined` as below; spreading the parsed replay then keeps a v7 file (even
+  one with no items) at v7 via `hasItemHolderData`. A pre-v7 replay cannot be
+  upgraded to v7 this way: adding a plugin field or `holderPort` to it throws.
+- `familyVersion` is written as `6` (raw controller input) with the 100-byte
+  `MatchSettings` layout (a trailing `backupErrorFlags` byte) when the replay
+  needs no version 7 data and `inputKind` is `"raw"` or
+  `matchSettings.backupErrorFlags` is set. The
   `SerializableReplay.inputKind` rules:
-  - `"raw"` always writes `familyVersion` 6, writing
-    `matchSettings.backupErrorFlags ?? 0` (`0` is written when the flags are
+  - `"raw"` writes `familyVersion` 6 (or 7 when the replay carries v7 data),
+    writing `matchSettings.backupErrorFlags ?? 0` (`0` is written when the flags are
     unknown). Use it for a replay built from scratch, such as a converter,
     whose input is raw.
   - `"processed"` writes `familyVersion` 5 or lower and throws if
-    `matchSettings.backupErrorFlags` is set.
-  - Omitted keeps the old behavior: version 6 iff `backupErrorFlags` is set.
-  - When re-saving a parsed replay, forward
+    `matchSettings.backupErrorFlags` is set or the replay carries v7 data
+    (an item `holderPort`, `hasItemHolderData: true`, or a `SessionSettings`
+    plugin field).
+  - Omitted keeps the old behavior: version 6 iff `backupErrorFlags` is set;
+    v7 data throws without `"raw"`.
+  - **When re-saving a parsed replay, always forward**
     `inputKind: parsed.header.familyVersion >= 6 ? "raw" : undefined`
-    together with `matchSettings`. Without it, a replay whose
+    (required for version 7) together with `matchSettings`. Without it, a replay whose
     `backupErrorFlags` was dropped is re-saved as version 5, labelling raw
     input as processed.
 - `familyVersion` is written as `5` with `PauseFrame` `0x0D` and
@@ -199,8 +220,19 @@ write a `smash64` family file:
 Optional core events (`sessionSettings` `0x0A`, `cheatCodes` /
 `hasCheatCodeData` `0x0B`, and `saveData` / `hasSaveData` `0x0E`) are declared
 in `EventPayloads` and emitted immediately after `MatchStart` when present, for
-both `smash64` and core-only files. `SessionSettings` is always 16 bytes: for
-non-legacy `sessionSettings` (when `legacySaveLoadingDisabled` is omitted),
+both `smash64` and core-only files. `SessionSettings` is 16 bytes, or 81 with
+the diagnostic `gfxPlugin`, `rspPlugin` (UTF-8, at most 32 bytes, cut at a character boundary when longer, case preserved so compare case-insensitively; file
+name without directory or `.dll`/`.so`/`.dylib`; parsed by trimming at the
+first NUL) and `frameBufferEmulation` (`0` off, `1` on, `0xFF` unknown) at
+`0x10`, `0x30` and `0x50`; they are not known to affect Smash 64 gameplay and
+are `undefined` for 16-byte files. The event is 81 bytes in every `smash64`
+`familyVersion` 7 file (unset fields are written as `""` and `0xFF`, like the
+C++ writer), and setting any of the three fields on a `smash64` replay asks
+for version 7, which needs `inputKind: "raw"` (see above). In a core-only file
+it is 81 bytes only when a plugin field is set, and a parsed 81-byte event
+re-saves as 81. Version 3 to 6 files re-save as 16 bytes, and adding a plugin
+field to a spread pre-v7 replay throws instead of upgrading it.
+For non-legacy `sessionSettings` (when `legacySaveLoadingDisabled` is omitted),
 omitting `saveSource` defaults byte `0x0F` to `SaveSource.Own` (`0`), and
 `serializeReplay` always declares `SaveData` (`0x0E`) in `EventPayloads` (even
 when zero `SaveData` events are written) per `docs/RMGR_SPEC.md` §4.4. When
@@ -273,6 +305,7 @@ function getSaveData(
   frame?: number,
 ): Uint8Array | undefined;
 function getSeatedPorts(replay: Replay): readonly PortIndex[];
+function isItemHeld(item: ItemUpdate): boolean;
 ```
 
 For `smash64` `familyVersion` 5 `RemixSettings` (`0x0F`), typed accessors are
@@ -326,9 +359,33 @@ files (vanilla NA/JP, 19XXTE) declare `0x0F` (`hasRemixSettings: true`) with
 zero events (`remixSettings: null`). `getFrame` is O(n); prefer iterating
 `replay.frames` directly in a hot loop over the whole file.
 
-#### Raw vs processed input (`familyVersion` 6)
+#### Held items (`familyVersion` 7)
 
-From `smash64` `familyVersion` 6, every `InputFrame` (countdown, GO and ongoing
+From `smash64` `familyVersion` 7, `ItemUpdate.holderPort` is the port `0`-`3`
+of the fighter holding the item, or `0xFF` (`ITEM_NOT_HELD`) when it is not
+held; Weapons are always `0xFF`. It is `undefined` for older files, so
+"unknown" stays distinct from "not held". `isItemHeld(item)` is `true` only
+for a port `0`-`3` (`false` for `0xFF`, `undefined`, or any other value). **While an item is held its `positionX/Y/Z` are not world
+coordinates**: they are the item model's constant hand-local translate (about
+`(-69.8, 341.6, 113.8)` for Link's bomb), so place a held item at its holder's
+position instead. `scaleX`/`scaleY` are the item's real scale, read from the child `DObj` when
+readable and otherwise the hand joint's scale. Held
+items are only recorded from version 7: older files drop Items within 10
+units of the origin as a held proxy, which missed Link's bomb, so a held bomb
+shows up in them at that bogus position. `replay.hasItemHolderData` is `true`
+for version 7 files.
+
+```ts
+for (const item of frame.items ?? []) {
+  const at = isItemHeld(item)
+    ? holderPosition(frame, item.holderPort!)
+    : { x: item.positionX, y: item.positionY };
+}
+```
+
+#### Raw vs processed input (`familyVersion` 6 and later)
+
+From `smash64` `familyVersion` 6 (and 7, which is raw too), every `InputFrame` (countdown, GO and ongoing
 frames, for every seated port) holds the **raw** controller state
 (`gSYControllerDevices`). In `familyVersion` 4-5, frames `<= 0` are raw but
 ongoing frames (`>= 1`) hold the game's **processed** fighter input (`R` also
@@ -375,7 +432,8 @@ replace it.
   `hasSaveData`, `malformedSaveDataKinds`, `matchSettings` (`null` if
   core-only), `remixSettings` (`null` if absent or non-Remix),
   `hasRemixSettings`, `frames` (`frame >= 0`), `countdownFrames` (`frame < 0`),
-  `pauses`, `hasPauseData`, `matchEnd`, `matchResult` (`null` if core-only).
+  `pauses`, `hasPauseData`, `hasItemHolderData`, `matchEnd`, `matchResult`
+  (`null` if core-only).
 - `SerializableReplay` — the subset `serializeReplay` needs; you never
   construct a `header` yourself.
 - Core: `MatchStart`, `SessionSettings` (`0x0A`), `CheatCode` (`0x0B`),
