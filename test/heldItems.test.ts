@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { deflate, inflate } from "../src/compression.js";
 import {
@@ -100,6 +101,16 @@ function toSerializable(
 
 const IT_LINK_BOMB = 21;
 
+const BASE_SESSION = {
+  countPerOp: 2,
+  countPerOpDenomPot: 0,
+  siDmaDuration: 1,
+  expansionPak: true,
+  saveType: 2,
+  randomizeInterrupt: false,
+  saveSource: 1,
+};
+
 /** A familyVersion 6 replay (container v6, no fileId) with three items on frame 1. */
 function makeV6Source(): SerializableReplay {
   return makeReplay({
@@ -195,6 +206,7 @@ describe("familyVersion 7 held items", () => {
     const parsed = await parseReplay(
       await serializeReplay(
         makeReplay({
+          inputKind: "raw",
           frames: [
             makeFrame(
               0,
@@ -215,15 +227,19 @@ describe("familyVersion 7 held items", () => {
     expect(isItemHeld(free!)).toBe(false);
   });
 
-  it("writes 0xFF for items without holderPort once the file is v7, and carries everything v6 needs", async () => {
+  it("carries everything v6 needs in a v7 file", async () => {
     const parsed = await parseReplay(
       await serializeReplay(
         makeReplay({
+          inputKind: "raw",
           frames: [
             makeFrame(
               0,
               [0, 1],
-              [makeItemUpdate({ holderPort: 2 }), makeItemUpdate()],
+              [
+                makeItemUpdate({ holderPort: 2 }),
+                makeItemUpdate({ holderPort: ITEM_NOT_HELD }),
+              ],
             ),
           ],
         }),
@@ -241,6 +257,7 @@ describe("familyVersion 7 held items", () => {
     const parsed = await parseReplay(
       await serializeReplay(
         makeReplay({
+          inputKind: "raw",
           countdownFrames: [
             makeFrame(-1, [0, 1], [makeItemUpdate({ holderPort: 1 })]),
           ],
@@ -252,7 +269,7 @@ describe("familyVersion 7 held items", () => {
 
   it("keeps a v7 file with no items at v7 through hasItemHolderData", async () => {
     const original = await serializeReplay(
-      makeReplay({ hasItemHolderData: true }),
+      makeReplay({ hasItemHolderData: true, inputKind: "raw" }),
     );
     const parsed = await parseReplay(original);
     expect(parsed.header.familyVersion).toBe(7);
@@ -304,11 +321,14 @@ describe("familyVersion 7 held items", () => {
 
   it("throws on conflicting options", async () => {
     const held = makeReplay({
+      inputKind: "raw",
       frames: [makeFrame(0, [0, 1], [makeItemUpdate({ holderPort: 1 })])],
     });
     await expect(
       serializeReplay({ ...held, inputKind: "processed" }),
-    ).rejects.toThrow(/familyVersion 7/);
+    ).rejects.toThrow(
+      /inputKind "raw".*holderPort|holderPort.*inputKind "raw"/,
+    );
     await expect(
       serializeReplay({ ...held, hasItemHolderData: false }),
     ).rejects.toThrow(/hasItemHolderData/);
@@ -321,13 +341,179 @@ describe("familyVersion 7 held items", () => {
     await expect(
       serializeReplay(
         makeReplay({
+          inputKind: "raw",
           frames: [makeFrame(0, [0, 1], [makeItemUpdate({ holderPort: 4 })])],
         }),
       ),
     ).rejects.toThrow(/holderPort/);
   });
 
-  it("isItemHeld is false when holderPort is unknown", () => {
+  it("v7 data requires inputKind raw, naming the trigger", async () => {
+    const withPort = makeReplay({
+      frames: [makeFrame(0, [0, 1], [makeItemUpdate({ holderPort: 1 })])],
+    });
+    await expect(serializeReplay(withPort)).rejects.toThrow(
+      /ItemUpdate\.holderPort requires familyVersion 7.*inputKind "raw"/,
+    );
+    await expect(
+      serializeReplay(makeReplay({ hasItemHolderData: true })),
+    ).rejects.toThrow(/hasItemHolderData: true requires familyVersion 7/);
+  });
+
+  it("every item must set holderPort in a v7 file", async () => {
+    await expect(
+      serializeReplay(
+        makeReplay({
+          inputKind: "raw",
+          frames: [
+            makeFrame(
+              0,
+              [0, 1],
+              [makeItemUpdate({ holderPort: 1 }), makeItemUpdate()],
+            ),
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/every ItemUpdate to set holderPort/);
+  });
+
+  it("cannot upgrade a parsed pre-v7 replay to v7", async () => {
+    for (const source of [
+      makeV6Source(),
+      makeReplay({ frames: [makeFrame(0, [0, 1], [makeItemUpdate()])] }),
+    ]) {
+      const parsed = await parseReplay(await serializeReplay(source));
+      const resave = (overrides: Partial<SerializableReplay>) =>
+        serializeReplay(toSerializable(parsed, overrides));
+      await expect(resave({ hasItemHolderData: true })).rejects.toThrow(
+        /familyVersion 7/,
+      );
+      await expect(
+        resave({
+          hasSaveData: undefined,
+          sessionSettings: { ...BASE_SESSION, gfxPlugin: "g" },
+        }),
+      ).rejects.toThrow(/SessionSettings gfxPlugin/);
+    }
+    // Spreading a parsed v6 replay and adding holderPort to its items throws
+    // even with inputKind forwarded, because the other items still lack it.
+    const v6 = await parseReplay(await serializeReplay(makeV6Source()));
+    const first = v6.frames[1]!;
+    await expect(
+      serializeReplay(
+        toSerializable(v6, {
+          frames: [
+            v6.frames[0]!,
+            {
+              ...first,
+              items: [
+                { ...first.items![0]!, holderPort: 1 },
+                ...first.items!.slice(1),
+              ],
+            },
+            v6.frames[2]!,
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/every ItemUpdate to set holderPort/);
+  });
+
+  it("isItemHeld is true only for ports 0-3", () => {
     expect(isItemHeld(makeItemUpdate())).toBe(false);
+    for (const [port, held] of [
+      [0, true],
+      [3, true],
+      [4, false],
+      [0x80, false],
+      [ITEM_NOT_HELD, false],
+    ] as const) {
+      expect(isItemHeld(makeItemUpdate({ holderPort: port }))).toBe(held);
+    }
+  });
+
+  it("parses a larger declared ItemUpdate and SessionSettings, skipping extra bytes", async () => {
+    const original = await serializeReplay(
+      makeReplay({
+        fileId: null,
+        inputKind: "raw",
+        sessionSettings: { ...BASE_SESSION, gfxPlugin: "g" },
+        frames: [makeFrame(0, [0, 1], [makeItemUpdate({ holderPort: 2 })])],
+      }),
+    );
+    const { header, events } = await split(original);
+    const count = events[1]!;
+    const sizes = new Map<number, number>();
+    const offsets = new Map<number, number>();
+    for (let i = 0; i < count; i++) {
+      const at = 2 + i * 3;
+      sizes.set(events[at]!, events[at + 1]! | (events[at + 2]! << 8));
+      offsets.set(events[at]!, at + 1);
+    }
+    const out: number[] = [...events.subarray(0, 2 + count * 3)];
+    out[offsets.get(EventCode.ItemUpdate)!] = 35;
+    out[offsets.get(EventCode.SessionSettings)!] = 90;
+    let pos = 2 + count * 3;
+    while (pos < events.length) {
+      const code = events[pos]!;
+      const size = sizes.get(code)!;
+      out.push(...events.subarray(pos, pos + 1 + size));
+      if (code === EventCode.ItemUpdate) out.push(0xee);
+      if (code === EventCode.SessionSettings)
+        out.push(...new Array(9).fill(0xcc));
+      pos += 1 + size;
+    }
+    const newEvents = new Uint8Array(out);
+    const compressed = await deflate(newEvents);
+    const file = new Uint8Array(HEADER_SIZE + compressed.byteLength);
+    file.set(header, 0);
+    const view = new DataView(file.buffer);
+    view.setUint32(0x80, newEvents.byteLength, true);
+    view.setUint32(0x84, compressed.byteLength, true);
+    file.set(compressed, HEADER_SIZE);
+    const parsed = await parseReplay(file);
+    expect(items(parsed).map((i) => i.holderPort)).toEqual([2]);
+    expect(parsed.sessionSettings?.gfxPlugin).toBe("g");
+    expect(parsed.sessionSettings?.frameBufferEmulation).toBe(0xff);
+    expect(parsed.matchEnd).toBeDefined();
+  });
+});
+
+describe("C++-written familyVersion 7 golden file", () => {
+  const bytes = () =>
+    new Uint8Array(
+      readFileSync(new URL("./fixtures/writer-v7-cpp.rmgr", import.meta.url)),
+    );
+
+  it("parses held items and SessionSettings plugin fields", async () => {
+    const parsed = await parseReplay(bytes());
+    expect(parsed.header.familyVersion).toBe(7);
+    expect(parsed.hasItemHolderData).toBe(true);
+    expect(parsed.frames).toHaveLength(3);
+    for (const frame of parsed.frames) {
+      expect(frame.items!.map((i) => i.holderPort)).toEqual([1, 255, 255]);
+      expect(frame.items!.map(isItemHeld)).toEqual([true, false, false]);
+    }
+    const ss = parsed.sessionSettings!;
+    expect(ss.gfxPlugin).toBe("abcdefghijklmnopqrstuvwxyz0123\u00e9");
+    expect(new TextEncoder().encode(ss.gfxPlugin!)).toHaveLength(32);
+    expect(ss.rspPlugin).toBe("abcdefghijklmnopqrstuvwxyz01234");
+    expect(ss.frameBufferEmulation).toBe(1);
+    expect(inputKind(parsed, 1)).toBe("raw");
+  });
+
+  it("re-saves with an identical event stream when inputKind raw is forwarded", async () => {
+    const original = bytes();
+    const parsed = await parseReplay(original);
+    const resaved = await serializeReplay(
+      toSerializable(parsed) as SerializableReplay,
+    );
+    const eventsOf = async (file: Uint8Array) => {
+      const view = new DataView(file.buffer, file.byteOffset);
+      return inflate(file.subarray(152, 152 + view.getUint32(0x84, true)));
+    };
+    expect(await eventsOf(resaved)).toEqual(await eventsOf(original));
+    await expect(
+      serializeReplay(toSerializable(parsed, { inputKind: undefined })),
+    ).rejects.toThrow(/inputKind "raw"/);
   });
 });

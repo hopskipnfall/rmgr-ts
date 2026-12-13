@@ -782,17 +782,20 @@ function writeMatchResult(w: BinaryWriter, result: MatchResult): void {
  * `matchResult` to write a `smash64` family file:
  * - `familyVersion` is written as `SMASH_64_FAMILY_VERSION` (`7`: raw input
  *   like 6, the 100-byte `MatchSettings`, and a 34-byte `ItemUpdate` with a
- *   trailing `holderPort`) when any item sets `holderPort` or
- *   `hasItemHolderData` is `true`. Items without a `holderPort` are written
- *   as `0xFF` (not held). `inputKind: "processed"` or `hasRemixSettings`/
- *   `hasPauseData: false` with this data throws;
+ *   trailing `holderPort`, and the 81-byte `SessionSettings`) when any item
+ *   sets `holderPort`, `hasItemHolderData` is `true`, or a `SessionSettings`
+ *   plugin field is set. This requires `inputKind: "raw"` and every item
+ *   setting `holderPort` (0-3 or 0xFF), else it throws naming the cause, so a
+ *   pre-v7 replay cannot be upgraded by adding v7 data. `hasRemixSettings`/
+ *   `hasPauseData: false` with this data also throws;
  * - `6` (raw controller input, writing the 100-byte `MatchSettings`) when
  *   `inputKind` is `"raw"` or `matchSettings.backupErrorFlags` is set. With
  *   `inputKind: "raw"` an unset `backupErrorFlags` is written as `0` (unknown
  *   is not representable). `inputKind: "processed"` with `backupErrorFlags`
  *   set throws; with `inputKind` omitted only `backupErrorFlags` decides, so
  *   re-saving a parsed v6 replay should forward
- *   `inputKind: header.familyVersion >= 6 ? "raw" : undefined`;
+ *   `inputKind: header.familyVersion >= 6 ? "raw" : undefined`
+ *   (required for version 7);
  * - `5` (declaring `PauseFrame` `0x0D` and `RemixSettings` `0x0F`, and
  *   writing the 99-byte `MatchSettings`) when the replay carries v5 data (`hasRemixSettings:
  *   true`, non-null `remixSettings`, `matchSettings.sceneFrameCounter`, or
@@ -960,29 +963,46 @@ export async function serializeReplay(
       'inputKind "processed" conflicts with matchSettings.backupErrorFlags: that byte exists only in raw-input (familyVersion 6) files',
     );
   }
-  const hasHolderPortItem =
-    isSmash64 &&
-    [...(replay.countdownFrames ?? []), ...replay.frames].some((f) =>
-      f.items?.some((item) => item.holderPort !== undefined),
-    );
+  const allItems = isSmash64
+    ? [...(replay.countdownFrames ?? []), ...replay.frames].flatMap(
+        (f) => f.items ?? [],
+      )
+    : [];
+  const hasHolderPortItem = allItems.some(
+    (item) => item.holderPort !== undefined,
+  );
+  // What asks for familyVersion 7, named for the error messages.
+  const v7Trigger = !isSmash64
+    ? null
+    : hasHolderPortItem
+      ? "ItemUpdate.holderPort"
+      : hasPluginFields(sessionSettings)
+        ? "SessionSettings gfxPlugin/rspPlugin/frameBufferEmulation"
+        : replay.hasItemHolderData === true
+          ? "hasItemHolderData: true"
+          : null;
   if (
     isSmash64 &&
     replay.hasItemHolderData === false &&
     (hasHolderPortItem || hasPluginFields(sessionSettings))
   ) {
     throw new Error(
-      "cannot set hasItemHolderData to false when v7 data (an item holderPort, or SessionSettings gfxPlugin/rspPlugin/frameBufferEmulation) is present",
+      `cannot set hasItemHolderData to false when v7 data is present (${v7Trigger})`,
     );
   }
-  const hasV7Data =
-    isSmash64 &&
-    (replay.hasItemHolderData === true ||
-      hasHolderPortItem ||
-      hasPluginFields(sessionSettings));
-  if (hasV7Data && replay.inputKind === "processed") {
+  const hasV7Data = v7Trigger !== null;
+  if (hasV7Data && replay.inputKind !== "raw") {
     throw new Error(
-      'inputKind "processed" conflicts with ItemUpdate.holderPort/hasItemHolderData/SessionSettings plugin fields: familyVersion 7 files hold raw input',
+      `${v7Trigger} requires familyVersion 7, which holds raw input: pass inputKind "raw" (only for input that really is raw; a replay parsed from a file before familyVersion 7 holds processed input and cannot be upgraded by adding v7 data)`,
     );
+  }
+  if (hasV7Data) {
+    const missing = allItems.findIndex((item) => item.holderPort === undefined);
+    if (missing !== -1) {
+      throw new Error(
+        `familyVersion 7 requires every ItemUpdate to set holderPort (0-3, or ${ITEM_NOT_HELD} for not held); item ${missing} has none, as items from a file before familyVersion 7 do`,
+      );
+    }
   }
   // familyVersion 7 is raw like 6 (and carries everything v6 does).
   const hasV6Data =

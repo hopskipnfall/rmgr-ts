@@ -491,13 +491,14 @@ export interface ItemUpdate {
    * is re-parented onto the holder's hand joint, so they are a constant
    * hand-local translate per item kind (about `(-69.8, 341.6, 113.8)` for
    * Link's bomb). Draw a held item at the holder's own position instead.
-   * `scaleX`/`scaleY` are still the item's real scale. Files before version 7
+   * `scaleX`/`scaleY` are the item's real scale (the child DObj's when
+   * readable, otherwise the hand joint's). Files before version 7
    * dropped Items within 10 units of the origin as a "held" proxy, so held
    * Link bombs appear in them at that bogus position
    * (`docs/RMGR_SPEC.md` §5.3).
    *
-   * `serializeReplay` writes `familyVersion` 7 when any item sets this; items
-   * of a v7 file that leave it `undefined` are written as `0xFF`.
+   * `serializeReplay` writes `familyVersion` 7 when any item sets this, which
+   * requires `inputKind: "raw"` and then requires every item to set it.
    */
   readonly holderPort?: number;
 }
@@ -872,8 +873,8 @@ export interface Replay {
  * computes `header` (including `version` and `familyVersion`) for you — you
  * never fabricate it. Pass `gameFamily: SMASH_64_FAMILY` (with
  * `matchSettings`/`matchResult`) to write a `smash64`-family file:
- * - `familyVersion` 7 (raw input like 6, plus `ItemUpdate.holderPort`) when
- *   any item sets `holderPort`, `hasItemHolderData` is `true`, or
+ * - `familyVersion` 7 (raw input like 6, plus `ItemUpdate.holderPort`; needs
+ *   `inputKind: "raw"`) when any item sets `holderPort`, `hasItemHolderData` is `true`, or
  *   `sessionSettings` sets `gfxPlugin`/`rspPlugin`/`frameBufferEmulation`;
  * - `familyVersion` 6 (raw controller input) when `inputKind` is `"raw"` or
  *   `matchSettings.backupErrorFlags !== undefined`;
@@ -939,25 +940,29 @@ export interface SerializableReplay {
   /**
    * Which representation the `InputFrame`s you pass hold, for `smash64` files
    * (see `InputKind` and `docs/RMGR_SPEC.md` §4.2). Ignored for core-only files.
-   * - `"raw"`: writes `familyVersion` 6 (raw controller input), writing
+   * - `"raw"`: writes `familyVersion` 6 (raw controller input), or 7 when the
+   *   replay carries v7 data (an item `holderPort`, `hasItemHolderData: true`
+   *   or a `SessionSettings` plugin field), writing
    *   `matchSettings.backupErrorFlags ?? 0`. `0` is written when the flags are
    *   unknown, so only pass `"raw"` for input that really is raw. Use it for a
    *   replay built from scratch (a converter), or to keep a parsed
    *   `familyVersion` 6 replay at 6 even if `backupErrorFlags` was dropped.
    * - `"processed"`: writes `familyVersion` 5 or lower, as when omitted, and
    *   throws if `matchSettings.backupErrorFlags` is set, since that byte only
-   *   exists in raw (`familyVersion` 6+) files, or if the replay needs
-   *   `familyVersion` 7 (an item `holderPort`, or `hasItemHolderData: true`),
-   *   which is raw too.
+   *   exists in raw (`familyVersion` 6+) files, or if the replay carries v7
+   *   data (an item `holderPort`, `hasItemHolderData: true`, or a
+   *   `SessionSettings` `gfxPlugin`/`rspPlugin`/`frameBufferEmulation`).
    * - omitted: `familyVersion` 6 iff `matchSettings.backupErrorFlags` is set,
    *   otherwise the version implied by the other fields (the 2.1.0 behavior,
-   *   so existing callers are unaffected).
+   *   so existing callers are unaffected). v7 data throws without `"raw"`,
+   *   since a replay parsed from a pre-v7 file may hold processed input.
    *
    * When re-saving a parsed replay, forward
    * `inputKind: parsed.header.familyVersion >= 6 ? "raw" : undefined` so a
-   * `familyVersion` 6 or 7 file cannot silently downgrade to 5. (`familyVersion`
-   * 7 is raw like 6; a parsed v7 file is kept at 7 by forwarding
-   * `hasItemHolderData`, which spreading the parsed replay does.)
+   * `familyVersion` 6 or 7 file cannot silently downgrade to 5. This is
+   * required for `familyVersion` 7, which is raw like 6; a parsed v7 file is
+   * kept at 7 by `hasItemHolderData`, which spreading the parsed replay
+   * forwards. A pre-v7 replay cannot be upgraded by adding v7 data.
    */
   readonly inputKind?: InputKind;
   /**
@@ -1003,11 +1008,11 @@ export interface SerializableReplay {
   /**
    * Forward `replay.hasItemHolderData` when re-serializing a parsed replay.
    * When `true` (or when any item sets `holderPort`), `serializeReplay`
-   * writes `familyVersion` 7 with a 34-byte `ItemUpdate`, writing `0xFF`
-   * (not held) for items without a `holderPort`. This keeps a v7 file with no
-   * items at v7. Implies raw input, so it is incompatible with
-   * `inputKind: "processed"`, `hasRemixSettings: false` and
-   * `hasPauseData: false`. `false` with a `holderPort` present throws.
+   * writes `familyVersion` 7 with a 34-byte `ItemUpdate`. This keeps a v7
+   * file with no items at v7. Needs `inputKind: "raw"` (else throws), and every
+   * item must then set `holderPort`. Incompatible with
+   * `hasRemixSettings: false` and `hasPauseData: false`. `false` with a
+   * `holderPort` or `SessionSettings` plugin field present throws.
    */
   readonly hasItemHolderData?: boolean;
   readonly matchEnd: MatchEnd;

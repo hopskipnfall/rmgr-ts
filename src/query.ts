@@ -1,4 +1,3 @@
-import { ITEM_NOT_HELD } from "./constants.js";
 import { teamColorForTeam } from "./lookups.js";
 import type {
   Frame,
@@ -19,7 +18,7 @@ import type {
  * (`docs/RMGR_SPEC.md` §5.3).
  */
 export function isItemHeld(item: ItemUpdate): boolean {
-  return item.holderPort !== undefined && item.holderPort !== ITEM_NOT_HELD;
+  return item.holderPort !== undefined && item.holderPort < 4;
 }
 
 const PORT_ORDER: readonly PortIndex[] = [0, 1, 2, 3];

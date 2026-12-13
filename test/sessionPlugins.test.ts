@@ -44,7 +44,7 @@ async function sessionEvent(file: Uint8Array) {
 }
 
 const smash = (s: SessionSettings): SerializableReplay =>
-  makeReplay({ fileId: null, sessionSettings: s });
+  makeReplay({ fileId: null, inputKind: "raw", sessionSettings: s });
 
 function ascii(bytes: Uint8Array): string {
   return String.fromCharCode(...bytes);
@@ -106,6 +106,7 @@ describe("SessionSettings plugin fields (familyVersion 7)", () => {
     const file = await serializeReplay(
       makeReplay({
         fileId: null,
+        inputKind: "raw",
         sessionSettings: BASE,
         frames: [makeFrame(0, [0, 1], [makeItemUpdate({ holderPort: 0 })])],
       }),
@@ -134,6 +135,15 @@ describe("SessionSettings plugin fields (familyVersion 7)", () => {
     expect(payload[0x30]).toBe(0);
   });
 
+  it("keeps a multibyte character that ends exactly at byte 32", async () => {
+    const name = "a".repeat(30) + "é";
+    const file = await serializeReplay(smash({ ...BASE, gfxPlugin: name }));
+    expect(new TextEncoder().encode(name)).toHaveLength(32);
+    const { payload } = await sessionEvent(file);
+    expect(payload[0x2f]).toBe(0xa9);
+    expect((await parseReplay(file)).sessionSettings?.gfxPlugin).toBe(name);
+  });
+
   it("encodes UTF-8, cuts long names on a character boundary, rejects NUL and a bad frameBufferEmulation", async () => {
     const utf8 = await parseReplay(
       await serializeReplay(
@@ -153,11 +163,9 @@ describe("SessionSettings plugin fields (familyVersion 7)", () => {
       await serializeReplay(smash({ ...BASE, rspPlugin: "b".repeat(40) })),
     );
     expect(long.sessionSettings?.rspPlugin).toBe("b".repeat(32));
-    for (const bad of ["a\0b"]) {
-      await expect(
-        serializeReplay(smash({ ...BASE, gfxPlugin: bad })),
-      ).rejects.toThrow(/gfxPlugin/);
-    }
+    await expect(
+      serializeReplay(smash({ ...BASE, gfxPlugin: "a\0b" })),
+    ).rejects.toThrow(/gfxPlugin/);
     await expect(
       serializeReplay(smash({ ...BASE, rspPlugin: "a\0" })),
     ).rejects.toThrow(/rspPlugin/);
@@ -201,7 +209,9 @@ describe("SessionSettings plugin fields (familyVersion 7)", () => {
   });
 
   it("leaves 16-byte SessionSettings files at their version without plugin fields", async () => {
-    const file = await serializeReplay(smash(BASE));
+    const file = await serializeReplay(
+      makeReplay({ fileId: null, sessionSettings: BASE }),
+    );
     expect((await sessionEvent(file)).size).toBe(16);
     const parsed = await parseReplay(file);
     expect(parsed.header.familyVersion).toBe(3);
