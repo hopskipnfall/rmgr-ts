@@ -2,7 +2,7 @@
 
 - `writer-v7-cpp.rmgr`: a synthetic `smash64` `familyVersion` 7 file produced by
   compiling the RMG-K C++ writer (RMG-K commit `e63437c9`, `Source/RMG-Core/Replay`)
-  with a small generator program (`gen.cpp`: two ports, three frames, a held
+  with a small generator program (`writer-v7-cpp.gen.cpp`, kept here for reference and not built by this repo: two ports, three frames, a held
   Link bomb held by port 1, a free item and a weapon per frame; a 32-byte
   `gfxPlugin` ending in `é`, a 31-byte `rspPlugin`, `frameBufferEmulation` 1). It
   holds no real match data.
