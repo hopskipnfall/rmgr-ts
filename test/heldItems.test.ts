@@ -395,13 +395,15 @@ describe("familyVersion 7 held items", () => {
         }),
       ).rejects.toThrow(/SessionSettings gfxPlugin/);
     }
-    // Spreading a parsed v6 replay and adding holderPort to its items throws
-    // even with inputKind forwarded, because the other items still lack it.
+    // Adding holderPort to some items of a parsed v6 replay throws even with
+    // inputKind forwarded, because the other items still lack it (and with the
+    // parsed hasItemHolderData: false it throws on that instead).
     const v6 = await parseReplay(await serializeReplay(makeV6Source()));
     const first = v6.frames[1]!;
     await expect(
       serializeReplay(
         toSerializable(v6, {
+          hasItemHolderData: undefined,
           frames: [
             v6.frames[0]!,
             {
