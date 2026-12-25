@@ -77,6 +77,13 @@ describe("BinaryWriter -> BinaryReader round trip", () => {
     expect(r.readFixedUtf8String(32)).toBe("スマブラ");
   });
 
+  it("preserves a leading U+FEFF BOM in readFixedUtf8String", () => {
+    const w = new BinaryWriter();
+    w.writeFixedString("\uFEFFmupen64plus-rsp-hle", 32);
+    const r = new BinaryReader(w.toUint8Array());
+    expect(r.readFixedUtf8String(32)).toBe("\uFEFFmupen64plus-rsp-hle");
+  });
+
   it("skip() advances the cursor without producing a value", () => {
     const w = new BinaryWriter();
     w.writeU8(1);

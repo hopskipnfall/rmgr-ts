@@ -13,6 +13,7 @@ import {
 } from "../src/constants.js";
 import { CharacterId, GoodName, StageId } from "../src/lookups.js";
 import { parseReplay } from "../src/parse.js";
+import { serializeReplay } from "../src/serialize.js";
 import {
   REMIX_2_0_1_SRAM_REVISION,
   REMIX_2_0_1_TOGGLE_COUNT,
@@ -1053,6 +1054,7 @@ describe("assessEmulatorReplayability", () => {
             ReplayabilityReasonCode.ExternalSaveDependency,
           ],
         ],
+        ["synthetic-v7-replayable.rmgr", ReplayabilityStatus.Replayable, []],
       ] as const;
 
       for (const [name, expectedStatus, expectedCodes] of cases) {
@@ -1065,6 +1067,35 @@ describe("assessEmulatorReplayability", () => {
           name,
         ).toEqual(expectedCodes);
       }
+    });
+
+    it("preserves a leading U+FEFF BOM in rspPlugin through parseReplay", async () => {
+      const parsed = await parseReplay(
+        readFixture("synthetic-v7-replayable.rmgr"),
+      );
+      const bomBytes = await serializeReplay({
+        ...parsed,
+        clientName: parsed.header.clientName,
+        goodName: parsed.header.goodName,
+        romMd5: parsed.header.romMd5,
+        recordedAtEpochMillis: parsed.header.recordedAtEpochMillis,
+        fileId: parsed.header.fileId,
+        gameFamily: parsed.header.gameFamily,
+        inputKind: "raw",
+        sessionSettings: {
+          ...parsed.sessionSettings!,
+          rspPlugin: "\uFEFFmupen64plus-rsp-hle",
+        },
+      });
+      const reparsed = await parseReplay(bomBytes);
+      expect(reparsed.sessionSettings?.rspPlugin).toBe(
+        "\uFEFFmupen64plus-rsp-hle",
+      );
+      const report = assessEmulatorReplayability(reparsed);
+      expect(report.status).toBe(ReplayabilityStatus.Unknown);
+      expect(report.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.NonMupenRspPlugin,
+      ]);
     });
   });
 });

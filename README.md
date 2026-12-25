@@ -532,19 +532,21 @@ if (report.status !== ReplayabilityStatus.Replayable) {
 }
 ```
 
-- **`"replayable"`** — matches a configuration empirically verified in the
-  `rmgr-resim` headless harness driving `libmupen64plus` (RMG-K itself does not
-  yet implement `.rmgr` playback): a real RMG-K recorder version string on
-  vanilla NTSC-J/NTSC-U (2P Stock) or Smash Remix 2.0.1 (2P Timed Stock),
-  `familyVersion` 6–7 raw inputs with pause/countdown support and non-empty
-  countdown frames, verified pre-init `sceneSeed` matching `rngSeed` via the
-  LCG, deterministic `SessionSettings` (`randomizeInterrupt: false`),
-  self-contained save memory (not `EmulatorState`), default 100% `damageRatio`,
-  standard VS stage, complete scene-switch `RemixSettings` on Remix, and
-  contiguous frame/countdown/pause inputs (with pauses initiated only by seated
-  human ports). Note that the current RMG-K recorder only stores cheats active
-  at match start (`frame === 0`), so mid-match cheat toggles are not captured in
-  its files, and frame-0 cheat playback itself has not been verified end-to-end.
+- **`"replayable"`** — matches a configuration extrapolated from `fv5`
+  re-simulation results in the `rmgr-resim` headless harness driving
+  `libmupen64plus` (no `fv6` or `fv7` `.rmgr` re-simulation has been logged
+  yet, and RMG-K itself does not yet implement `.rmgr` playback): a real RMG-K
+  recorder version string on vanilla NTSC-J/NTSC-U (2P Stock) or Smash Remix
+  2.0.1 (2P Timed Stock), `familyVersion` 6–7 raw inputs with pause/countdown
+  support and non-empty countdown frames, verified pre-init `sceneSeed`
+  matching `rngSeed` via the LCG, deterministic `SessionSettings`
+  (`randomizeInterrupt: false`), self-contained save memory (not
+  `EmulatorState`), default 100% `damageRatio`, standard VS stage, complete
+  scene-switch `RemixSettings` on Remix, and contiguous frame/countdown/pause
+  inputs (with pauses initiated only by seated human ports). Note that the
+  current RMG-K recorder only stores cheats active at match start
+  (`frame === 0`), so mid-match cheat toggles are not captured in its files,
+  and frame-0 cheat playback itself has not been verified end-to-end.
 - **`"unsupported"`** — known not to replay accurately (non-`smash64` family,
   missing `MatchSettings`/`SessionSettings`, missing or invalid `sceneSeed`,
   malformed `SaveData`, missing/malformed/fallback `RemixSettings`, known

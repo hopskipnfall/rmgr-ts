@@ -25,16 +25,17 @@ import type { PortIndex, Replay, SaveDataGroup } from "./types.js";
 /**
  * Three-tier classification of whether an `.rmgr` replay can be loaded back
  * into an emulator for exact playback:
- * - `"replayable"`: matches a configuration empirically verified in the
- *   `rmgr-resim` headless harness driving `libmupen64plus` (note: RMG-K itself
- *   does not yet implement `.rmgr` playback; also note that the current
- *   recorder only records match-start `frame === 0` cheats, and frame-0 cheat
- *   playback itself has not been verified end-to-end).
+ * - `"replayable"`: matches a configuration extrapolated from `fv5`
+ *   re-simulation results in the `rmgr-resim` headless harness driving
+ *   `libmupen64plus` (no `fv6` or `fv7` `.rmgr` re-simulation has been logged
+ *   yet, and RMG-K itself does not yet implement `.rmgr` playback; also note
+ *   that the current recorder only records match-start `frame === 0` cheats,
+ *   and frame-0 cheat playback itself has not been verified end-to-end).
  * - `"unsupported"`: known not to replay accurately (missing required data or
  *   known unreplayable mode/configuration).
- * - `"unknown"`: not proven broken, but outside the empirically verified
- *   envelope or carrying uncertain provenance (for example another emulator,
- *   `rmgr-resim` converter output, pre-raw-input `familyVersion`s, offline
+ * - `"unknown"`: not proven broken, but outside the verified envelope or
+ *   carrying uncertain provenance (for example another emulator, `rmgr-resim`
+ *   converter output, pre-raw-input `familyVersion`s, offline
  *   `randomizeInterrupt`, unverified modes/stages, or external save memory).
  */
 export const ReplayabilityStatus = {

@@ -5,7 +5,7 @@
  */
 
 const textDecoder = new TextDecoder("ascii");
-const utf8Decoder = new TextDecoder("utf-8");
+const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const textEncoder = new TextEncoder();
 
 export class BinaryReader {
