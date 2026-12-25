@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   BACKUP_ERROR_HALF_STICK_RANGE,
@@ -11,6 +12,7 @@ import {
   SaveSource,
 } from "../src/constants.js";
 import { CharacterId, GoodName, StageId } from "../src/lookups.js";
+import { parseReplay } from "../src/parse.js";
 import {
   REMIX_2_0_1_SRAM_REVISION,
   REMIX_2_0_1_TOGGLE_COUNT,
@@ -39,6 +41,12 @@ function stepLcg(seed: number, draws: number): number {
     s = (Math.imul(s, 214013) + 2531011) >>> 0;
   }
   return s | 0;
+}
+
+function readFixture(name: string): Uint8Array {
+  return new Uint8Array(
+    readFileSync(new URL(`./fixtures/${name}`, import.meta.url)),
+  );
 }
 
 function makeRemixSettings(
@@ -167,6 +175,7 @@ function makeReplayableVanilla(overrides: Partial<Replay> = {}): Replay {
     ...makeMatchSettings(),
     stageId: StageId.DreamLand,
     gameType: 2,
+    damageRatio: 100,
     itemFrequency: 0,
     teamsEnabled: false,
     handicapMode: "off",
@@ -210,7 +219,7 @@ function makeReplayableVanilla(overrides: Partial<Replay> = {}): Replay {
     remixSettings: null,
     hasRemixSettings: true,
     frames: makeFrames(5),
-    countdownFrames: [],
+    countdownFrames: [makeFrame(-2), makeFrame(-1)],
     pauses: [],
     hasPauseData: true,
     hasItemHolderData: true,
@@ -230,7 +239,7 @@ function makeReplayableRemix(overrides: Partial<Replay> = {}): Replay {
     },
     matchSettings: {
       ...base.matchSettings!,
-      gameType: 3, // Timed Stock (Smash Remix default)
+      gameType: 3, // Timed Stock (verified on Smash Remix 2.0.1)
       sceneFrameCounter: 1639,
     },
     remixSettings: makeRemixSettings(),
@@ -241,43 +250,46 @@ function makeReplayableRemix(overrides: Partial<Replay> = {}): Replay {
 
 describe("assessEmulatorReplayability", () => {
   describe("REPLAYABLE verified configurations", () => {
-    it("accepts a verified vanilla J 2P Stock Dream Land fv7 replay", () => {
+    it("accepts a verified vanilla J 2P Stock Dream Land fv7 replay with countdown", () => {
       const report = assessEmulatorReplayability(makeReplayableVanilla());
       expect(report.status).toBe(ReplayabilityStatus.Replayable);
+      expect(report.complete).toBe(true);
       expect(report.reasons).toEqual([]);
     });
 
-    it("accepts a verified vanilla NA Timed Stock replay with frame-0 unlock cheats and exact RMG-K clientName", () => {
+    it("accepts real RMG-K recorder version strings, frame-0 cheats, and human pauses on vanilla NA", () => {
       const base = makeReplayableVanilla();
-      const report = assessEmulatorReplayability({
-        ...base,
-        header: {
-          ...base.header,
-          goodName: GoodName.SuperSmashBros_U,
-          clientName: "RMG-K",
-        },
-        matchSettings: {
-          ...base.matchSettings!,
-          gameType: 3,
-        },
-        cheatCodes: [
-          { frame: 0, cheatIndex: 0, address: 0x800a4937, value: 0x00ff },
-        ],
-        hasCheatCodeData: true,
-        countdownFrames: [makeFrame(-2), makeFrame(-1)],
-        pauses: [makePauseSpan(2, 3)],
-      });
-      expect(report.status).toBe(ReplayabilityStatus.Replayable);
-      expect(report.reasons).toEqual([]);
+      for (const clientName of [
+        "RMG-K v0.9.16",
+        "RMG-K vdev-2503-661f2eaa",
+        "RMG-K 0.9.16",
+      ]) {
+        const report = assessEmulatorReplayability({
+          ...base,
+          header: {
+            ...base.header,
+            goodName: GoodName.SuperSmashBros_U,
+            clientName,
+          },
+          cheatCodes: [
+            { frame: 0, cheatIndex: 0, address: 0x800a4937, value: 0x00ff },
+          ],
+          hasCheatCodeData: true,
+          pauses: [makePauseSpan(2, 3, 0)],
+        });
+        expect(report.status, clientName).toBe(ReplayabilityStatus.Replayable);
+        expect(report.reasons, clientName).toEqual([]);
+      }
     });
 
     it("accepts a verified Smash Remix 2.0.1 Timed Stock replay with complete scene-switch RemixSettings", () => {
       const report = assessEmulatorReplayability(makeReplayableRemix());
       expect(report.status).toBe(ReplayabilityStatus.Replayable);
+      expect(report.complete).toBe(true);
       expect(report.reasons).toEqual([]);
     });
 
-    it("accepts a replay with Own saveSource when matching non-empty frame-0 SRAM SaveData is embedded", () => {
+    it("accepts Own saveSource when matching non-empty frame-0 SRAM SaveData is embedded", () => {
       const base = makeReplayableVanilla();
       const report = assessEmulatorReplayability({
         ...base,
@@ -307,7 +319,7 @@ describe("assessEmulatorReplayability", () => {
   });
 
   describe("UNSUPPORTED configurations", () => {
-    it("flags non-smash64 gameFamily, unrecognized ROMs, missing MatchSettings, and zero seated ports", () => {
+    it("flags non-smash64 gameFamily, missing MatchSettings, and zero seated ports as UNSUPPORTED (and unrecognized ROM as UNKNOWN)", () => {
       const base = makeReplayableVanilla();
       const report = assessEmulatorReplayability({
         ...base,
@@ -326,14 +338,19 @@ describe("assessEmulatorReplayability", () => {
       expect(report.reasons.map((r) => r.code)).toEqual(
         expect.arrayContaining([
           ReplayabilityReasonCode.NotSmash64Family,
-          ReplayabilityReasonCode.UnrecognizedRom,
           ReplayabilityReasonCode.NoSeatedPorts,
           ReplayabilityReasonCode.MissingMatchSettings,
+          ReplayabilityReasonCode.UnrecognizedRom,
         ]),
       );
+      expect(
+        report.reasons.find(
+          (r) => r.code === ReplayabilityReasonCode.UnrecognizedRom,
+        )?.tier,
+      ).toBe(ReplayabilityReasonTier.Unknown);
     });
 
-    it("flags pre-raw-input familyVersions (< 6) and missing sceneSeed / pauseData", () => {
+    it("flags pre-fv3 missing sceneSeed as UNSUPPORTED while keeping non_raw_inputs and missing_pause_data as UNKNOWN", () => {
       const base = makeReplayableVanilla();
       const report = assessEmulatorReplayability({
         ...base,
@@ -350,11 +367,21 @@ describe("assessEmulatorReplayability", () => {
       expect(report.status).toBe(ReplayabilityStatus.Unsupported);
       expect(report.reasons.map((r) => r.code)).toEqual(
         expect.arrayContaining([
+          ReplayabilityReasonCode.MissingSceneSeed,
           ReplayabilityReasonCode.NonRawInputs,
           ReplayabilityReasonCode.MissingPauseData,
-          ReplayabilityReasonCode.MissingSceneSeed,
         ]),
       );
+      expect(
+        report.reasons.find(
+          (r) => r.code === ReplayabilityReasonCode.NonRawInputs,
+        )?.tier,
+      ).toBe(ReplayabilityReasonTier.Unknown);
+      expect(
+        report.reasons.find(
+          (r) => r.code === ReplayabilityReasonCode.MissingPauseData,
+        )?.tier,
+      ).toBe(ReplayabilityReasonTier.Unknown);
     });
 
     it("flags invalid sceneSeed, missing rngSeed/draws, LCG mismatch, and invalid draw counts while allowing 0 draws on Match 1", () => {
@@ -388,7 +415,6 @@ describe("assessEmulatorReplayability", () => {
         ReplayabilityReasonCode.SceneSeedLcgMismatch,
       );
 
-      // Defensive checks on hand-constructed non-u16 draw counts (must not hang or pass)
       for (const badDraws of [-1, 1e12, Number.NaN, 1.5]) {
         const res = assessEmulatorReplayability({
           ...base,
@@ -431,14 +457,14 @@ describe("assessEmulatorReplayability", () => {
       expect(report.status).toBe(ReplayabilityStatus.Unsupported);
       expect(report.reasons.map((r) => r.code)).toEqual(
         expect.arrayContaining([
-          ReplayabilityReasonCode.NonRawInputs,
           ReplayabilityReasonCode.MissingSceneSeed,
+          ReplayabilityReasonCode.NonRawInputs,
           ReplayabilityReasonCode.NewerFormatVersion,
         ]),
       );
     });
 
-    it("flags missing SessionSettings, randomized interrupts, malformed SaveData, missing itemToggles/teamAttack/cpuLevel", () => {
+    it("flags missing SessionSettings, malformed SaveData, and missing itemToggles/teamAttack/cpuLevel as UNSUPPORTED", () => {
       const base = makeReplayableVanilla();
       const missingSs = assessEmulatorReplayability({
         ...base,
@@ -455,7 +481,6 @@ describe("assessEmulatorReplayability", () => {
           playerNames: ["A", "CPU", "", ""],
           slotType: ["human", "cpu", "empty", "empty"],
         },
-        sessionSettings: makeSessionSettings({ randomizeInterrupt: true }),
         malformedSaveDataKinds: [SaveDataKind.Sram],
         matchSettings: {
           ...base.matchSettings!,
@@ -469,7 +494,6 @@ describe("assessEmulatorReplayability", () => {
       expect(multi.status).toBe(ReplayabilityStatus.Unsupported);
       expect(multi.reasons.map((r) => r.code)).toEqual(
         expect.arrayContaining([
-          ReplayabilityReasonCode.RandomizedInterrupts,
           ReplayabilityReasonCode.MalformedSaveData,
           ReplayabilityReasonCode.MissingItemToggles,
           ReplayabilityReasonCode.UnverifiedItemsEnabled,
@@ -647,45 +671,156 @@ describe("assessEmulatorReplayability", () => {
   });
 
   describe("UNKNOWN configurations", () => {
-    it("marks PJ64KVE-converted, RMG-K-fork, and bare RSP prefix recordings as UNKNOWN", () => {
+    it("marks randomizeInterrupt: true as UNKNOWN (not UNSUPPORTED)", () => {
       const base = makeReplayableVanilla();
-      const pj64 = assessEmulatorReplayability({
+      const report = assessEmulatorReplayability({
         ...base,
-        header: {
-          ...base.header,
-          clientName: "PJ64KVE converter 2",
-        },
-        sessionSettings: makeSessionSettings({
-          gfxPlugin: "Jabo_Direct3D7",
-          rspPlugin: "RSP",
-          frameBufferEmulation: 0xff,
-        }),
+        sessionSettings: makeSessionSettings({ randomizeInterrupt: true }),
       });
-      expect(pj64.status).toBe(ReplayabilityStatus.Unknown);
-      expect(pj64.reasons.map((r) => r.code)).toEqual(
-        expect.arrayContaining([
-          ReplayabilityReasonCode.UnverifiedEmulatorClient,
-          ReplayabilityReasonCode.NonMupenRspPlugin,
-        ]),
-      );
+      expect(report.status).toBe(ReplayabilityStatus.Unknown);
+      expect(report.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.RandomizedInterrupts,
+      ]);
+    });
 
-      const fork = assessEmulatorReplayability({
+    it("marks fv5 (processed inputs) and missing pauseData as UNKNOWN (not UNSUPPORTED)", () => {
+      const base = makeReplayableVanilla();
+      const report = assessEmulatorReplayability({
         ...base,
-        header: { ...base.header, clientName: "RMG-K-fork v1" },
-        sessionSettings: makeSessionSettings({
-          rspPlugin: "mupen64plus-rsp-",
-        }),
+        header: { ...base.header, familyVersion: 5 },
+        hasPauseData: false,
       });
-      expect(fork.status).toBe(ReplayabilityStatus.Unknown);
-      expect(fork.reasons.map((r) => r.code)).toEqual(
-        expect.arrayContaining([
-          ReplayabilityReasonCode.UnverifiedEmulatorClient,
-          ReplayabilityReasonCode.NonMupenRspPlugin,
-        ]),
+      expect(report.status).toBe(ReplayabilityStatus.Unknown);
+      expect(report.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.NonRawInputs,
+        ReplayabilityReasonCode.MissingPauseData,
+      ]);
+    });
+
+    it("marks missing countdown frames (finalFrame >= 0) as UNKNOWN", () => {
+      const report = assessEmulatorReplayability(
+        makeReplayableVanilla({ countdownFrames: [] }),
+      );
+      expect(report.status).toBe(ReplayabilityStatus.Unknown);
+      expect(report.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.MissingCountdownFrames,
+      ]);
+    });
+
+    it("marks SaveSource.EmulatorState (3) as UNKNOWN even with embedded frame-0 SRAM", () => {
+      const base = makeReplayableVanilla();
+      const report = assessEmulatorReplayability({
+        ...base,
+        sessionSettings: makeSessionSettings({
+          saveSource: SaveSource.EmulatorState,
+        }),
+        saveData: [
+          { frame: 0, kind: SaveDataKind.Sram, data: new Uint8Array(32) },
+        ],
+      });
+      expect(report.status).toBe(ReplayabilityStatus.Unknown);
+      expect(report.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.EmulatorStateSaveSource,
+      ]);
+    });
+
+    it("marks pauses initiated by an unseated or CPU port as UNKNOWN", () => {
+      const unseated = assessEmulatorReplayability(
+        makeReplayableVanilla({ pauses: [makePauseSpan(2, 2, 2)] }),
+      );
+      expect(unseated.status).toBe(ReplayabilityStatus.Unknown);
+      expect(unseated.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.UnverifiedPausePort,
+      ]);
+
+      const base = makeReplayableVanilla();
+      const cpuPause = assessEmulatorReplayability({
+        ...base,
+        matchStart: {
+          playerNames: ["Alice", "CPU", "", ""],
+          slotType: ["human", "cpu", "empty", "empty"],
+        },
+        pauses: [makePauseSpan(2, 2, 1)],
+      });
+      expect(cpuPause.status).toBe(ReplayabilityStatus.Unknown);
+      expect(cpuPause.reasons.map((r) => r.code)).toContain(
+        ReplayabilityReasonCode.UnverifiedPausePort,
       );
     });
 
-    it("marks newer format versions, 19XXTE 1.6, unknown cheats, and non-frame-0 cheats/saves as UNKNOWN", () => {
+    it("enforces gameType per ROM and flags non-100% damageRatio as UNKNOWN", () => {
+      // Vanilla with Timed Stock (3) -> Unknown
+      const base = makeReplayableVanilla();
+      const vanillaTimed = assessEmulatorReplayability({
+        ...base,
+        matchSettings: { ...base.matchSettings!, gameType: 3 },
+      });
+      expect(vanillaTimed.status).toBe(ReplayabilityStatus.Unknown);
+      expect(vanillaTimed.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.UnverifiedGameType,
+      ]);
+
+      // Remix with untimed Stock (2) -> Unknown
+      const remixBase = makeReplayableRemix();
+      const remixStock = assessEmulatorReplayability({
+        ...remixBase,
+        matchSettings: { ...remixBase.matchSettings!, gameType: 2 },
+      });
+      expect(remixStock.status).toBe(ReplayabilityStatus.Unknown);
+      expect(remixStock.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.UnverifiedGameType,
+      ]);
+
+      // Non-100% damageRatio -> Unknown
+      const dmg200 = assessEmulatorReplayability({
+        ...base,
+        matchSettings: { ...base.matchSettings!, damageRatio: 200 },
+      });
+      expect(dmg200.status).toBe(ReplayabilityStatus.Unknown);
+      expect(dmg200.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.UnverifiedDamageRatio,
+      ]);
+    });
+
+    it("marks RMG-K rmgr-resim, PJ64KVE, RMG-K-fork, bare RSP prefix, and BOM-prefixed RSP as UNKNOWN", () => {
+      const base = makeReplayableVanilla();
+      for (const clientName of [
+        "RMG-K",
+        "RMG-K rmgr-resim",
+        "RMG-K test-fixture",
+        "RMG-K vtest",
+        "RMG-K-fork v1",
+        "PJ64KVE converter 2",
+      ]) {
+        const rep = assessEmulatorReplayability({
+          ...base,
+          header: { ...base.header, clientName },
+        });
+        expect(rep.status, clientName).toBe(ReplayabilityStatus.Unknown);
+        expect(
+          rep.reasons.map((r) => r.code),
+          clientName,
+        ).toEqual([ReplayabilityReasonCode.UnverifiedEmulatorClient]);
+      }
+
+      for (const rspPlugin of [
+        "RSP",
+        "mupen64plus-rsp-",
+        "\uFEFFmupen64plus-rsp-hle",
+      ]) {
+        const rep = assessEmulatorReplayability({
+          ...base,
+          sessionSettings: makeSessionSettings({ rspPlugin }),
+        });
+        expect(rep.status, rspPlugin).toBe(ReplayabilityStatus.Unknown);
+        expect(
+          rep.reasons.map((r) => r.code),
+          rspPlugin,
+        ).toEqual([ReplayabilityReasonCode.NonMupenRspPlugin]);
+      }
+    });
+
+    it("marks newer format versions, unrecognized ROMs, 19XXTE 1.6, unknown cheats, and non-frame-0 cheats/saves as UNKNOWN", () => {
       const base = makeReplayableVanilla();
       const newer = assessEmulatorReplayability({
         ...base,
@@ -695,6 +830,15 @@ describe("assessEmulatorReplayability", () => {
       expect(newer.reasons.map((r) => r.code)).toContain(
         ReplayabilityReasonCode.NewerFormatVersion,
       );
+
+      const futureRom = assessEmulatorReplayability({
+        ...base,
+        header: { ...base.header, goodName: "SmashRemix2.1.0" },
+      });
+      expect(futureRom.status).toBe(ReplayabilityStatus.Unknown);
+      expect(futureRom.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.UnrecognizedRom,
+      ]);
 
       const te = assessEmulatorReplayability({
         ...base,
@@ -734,7 +878,6 @@ describe("assessEmulatorReplayability", () => {
     it("rejects empty frame-0 SaveData markers, mismatched save kinds, and legacy saveLoadingDisabled as ExternalSaveDependency", () => {
       const base = makeReplayableVanilla();
 
-      // Empty frame-0 SRAM marker (totalSize === 0)
       const emptyMarker = assessEmulatorReplayability({
         ...base,
         sessionSettings: makeSessionSettings({ saveSource: SaveSource.Own }),
@@ -747,7 +890,6 @@ describe("assessEmulatorReplayability", () => {
         ReplayabilityReasonCode.ExternalSaveDependency,
       );
 
-      // Non-empty EEPROM at frame 0 when ROM uses SRAM (saveType === 2)
       const wrongKind = assessEmulatorReplayability({
         ...base,
         sessionSettings: makeSessionSettings({
@@ -763,7 +905,6 @@ describe("assessEmulatorReplayability", () => {
         ReplayabilityReasonCode.ExternalSaveDependency,
       );
 
-      // Legacy 0x0A without 0x0E: saveLoadingDisabled === true can mean session-supplied
       const legacyFlag = assessEmulatorReplayability({
         ...base,
         sessionSettings: makeSessionSettings({
@@ -857,12 +998,73 @@ describe("assessEmulatorReplayability", () => {
         header: {
           ...base.header,
           clientName: "PJ64KVE converter 1",
-          familyVersion: 5,
+        },
+        matchSettings: {
+          ...base.matchSettings!,
+          sceneSeedValid: false,
         },
       });
       expect(report.status).toBe(ReplayabilityStatus.Unsupported);
       expect(report.reasons[0]!.tier).toBe(ReplayabilityReasonTier.Unsupported);
       expect(report.reasons.at(-1)!.tier).toBe(ReplayabilityReasonTier.Unknown);
+    });
+  });
+
+  describe("shared recorder fixtures (parity with rmgr-rs)", () => {
+    it("matches exact status and ordered reasons on real/C++-writer fixtures", async () => {
+      const cases = [
+        [
+          "writer-v5-vanilla.rmgr",
+          ReplayabilityStatus.Unknown,
+          [
+            ReplayabilityReasonCode.UnverifiedEmulatorClient,
+            ReplayabilityReasonCode.NonRawInputs,
+          ],
+        ],
+        [
+          "writer-v5-remix.rmgr",
+          ReplayabilityStatus.Unsupported,
+          [
+            ReplayabilityReasonCode.UnsupportedRemixMode,
+            ReplayabilityReasonCode.UnverifiedEmulatorClient,
+            ReplayabilityReasonCode.NonRawInputs,
+            ReplayabilityReasonCode.UnverifiedGameType,
+            ReplayabilityReasonCode.UnverifiedRemixCssOverride,
+          ],
+        ],
+        [
+          "writer-v7-cpp.rmgr",
+          ReplayabilityStatus.Unsupported,
+          [
+            ReplayabilityReasonCode.InvalidSceneSeed,
+            ReplayabilityReasonCode.MissingRemixSettings,
+            ReplayabilityReasonCode.UnverifiedEmulatorClient,
+            ReplayabilityReasonCode.NonMupenRspPlugin,
+            ReplayabilityReasonCode.UnverifiedGameType,
+            ReplayabilityReasonCode.MissingCountdownFrames,
+          ],
+        ],
+        [
+          "real-v4-trimmed.rmgr",
+          ReplayabilityStatus.Unsupported,
+          [
+            ReplayabilityReasonCode.MissingFrameData,
+            ReplayabilityReasonCode.NonRawInputs,
+            ReplayabilityReasonCode.ExternalSaveDependency,
+          ],
+        ],
+      ] as const;
+
+      for (const [name, expectedStatus, expectedCodes] of cases) {
+        const parsed = await parseReplay(readFixture(name));
+        const report = assessEmulatorReplayability(parsed);
+        expect(report.status, name).toBe(expectedStatus);
+        expect(report.complete, name).toBe(true);
+        expect(
+          report.reasons.map((r) => r.code),
+          name,
+        ).toEqual(expectedCodes);
+      }
     });
   });
 });

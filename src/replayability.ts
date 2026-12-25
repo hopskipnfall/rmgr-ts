@@ -24,13 +24,18 @@ import type { PortIndex, Replay, SaveDataGroup } from "./types.js";
 
 /**
  * Three-tier classification of whether an `.rmgr` replay can be loaded back
- * into RMG-K for exact in-emulator replay:
- * - `"replayable"`: matches a configuration empirically verified end-to-end.
+ * into an emulator for exact playback:
+ * - `"replayable"`: matches a configuration empirically verified in the
+ *   `rmgr-resim` headless harness driving `libmupen64plus` (note: RMG-K itself
+ *   does not yet implement `.rmgr` playback; also note that the current
+ *   recorder only records match-start `frame === 0` cheats, and frame-0 cheat
+ *   playback itself has not been verified end-to-end).
  * - `"unsupported"`: known not to replay accurately (missing required data or
  *   known unreplayable mode/configuration).
  * - `"unknown"`: not proven broken, but outside the empirically verified
  *   envelope or carrying uncertain provenance (for example another emulator,
- *   unverified modes/stages, or an external save dependency).
+ *   `rmgr-resim` converter output, pre-raw-input `familyVersion`s, offline
+ *   `randomizeInterrupt`, unverified modes/stages, or external save memory).
  */
 export const ReplayabilityStatus = {
   Replayable: "replayable",
@@ -54,17 +59,13 @@ export type ReplayabilityReasonTier =
 export const ReplayabilityReasonCode = {
   // Unsupported (known not to replay accurately)
   NotSmash64Family: "not_smash64_family",
-  UnrecognizedRom: "unrecognized_rom",
   MissingMatchSettings: "missing_match_settings",
   NoSeatedPorts: "no_seated_ports",
   NoFrames: "no_frames",
   MissingSceneSeed: "missing_scene_seed",
   InvalidSceneSeed: "invalid_scene_seed",
   SceneSeedLcgMismatch: "scene_seed_lcg_mismatch",
-  NonRawInputs: "non_raw_inputs",
-  MissingPauseData: "missing_pause_data",
   MissingSessionSettings: "missing_session_settings",
-  RandomizedInterrupts: "randomized_interrupts",
   MalformedSaveData: "malformed_save_data",
   MissingItemToggles: "missing_item_toggles",
   MissingTeamAttack: "missing_team_attack",
@@ -78,16 +79,24 @@ export const ReplayabilityReasonCode = {
 
   // Unknown (not proven broken, but not verified end-to-end)
   NewerFormatVersion: "newer_format_version",
+  UnrecognizedRom: "unrecognized_rom",
+  UnverifiedRomBuild: "unverified_rom_build",
   UnverifiedEmulatorClient: "unverified_emulator_client",
   NonMupenRspPlugin: "non_mupen_rsp_plugin",
-  UnverifiedRomBuild: "unverified_rom_build",
+  NonRawInputs: "non_raw_inputs",
+  MissingPauseData: "missing_pause_data",
+  MissingCountdownFrames: "missing_countdown_frames",
+  UnverifiedPausePort: "unverified_pause_port",
+  RandomizedInterrupts: "randomized_interrupts",
   UncertainSceneSeed: "uncertain_scene_seed",
   UnknownCheatState: "unknown_cheat_state",
   MidMatchCheatChange: "mid_match_cheat_change",
   ExternalSaveDependency: "external_save_dependency",
+  EmulatorStateSaveSource: "emulator_state_save_source",
   MidMatchSaveData: "mid_match_save_data",
   NonZeroBackupErrorFlags: "non_zero_backup_error_flags",
   UnverifiedGameType: "unverified_game_type",
+  UnverifiedDamageRatio: "unverified_damage_ratio",
   UnverifiedRemixMode: "unverified_remix_mode",
   UnverifiedItemsEnabled: "unverified_items_enabled",
   UnverifiedTeamsEnabled: "unverified_teams_enabled",
@@ -113,12 +122,15 @@ export interface ReplayabilityReason {
 /**
  * Result of `assessEmulatorReplayability`.
  *
+ * `complete` is `true` when the full frame, countdown, and pause stream was
+ * inspected (always `true` for `assessEmulatorReplayability`).
  * `reasons` is empty when `status === "replayable"`. Otherwise it lists every
  * triggered finding, ordered with `"unsupported"` reasons before `"unknown"`
  * reasons.
  */
 export interface ReplayabilityReport {
   readonly status: ReplayabilityStatus;
+  readonly complete: boolean;
   readonly reasons: readonly ReplayabilityReason[];
 }
 
@@ -136,13 +148,13 @@ const VERIFIED_STANDARD_STAGES = new Set<number>([
 
 const GAME_TYPE_STOCK = 2;
 const GAME_TYPE_TIMED_STOCK = 3;
+const DEFAULT_DAMAGE_RATIO = 100;
 const CSS_DEBUG_MENU_MIN_ELEMENTS = 76;
 const MODE_GLOBALS_MIN_ELEMENTS = 22;
 const MAX_SCENE_SEED_DRAWS = 0xffff;
 
-const RMGK_CLIENT_EXACT = "RMG-K";
-const RMGK_CLIENT_PREFIX = "RMG-K ";
 const MUPEN_RSP_PREFIX = "mupen64plus-rsp-";
+const RMGK_RECORDER_CLIENT_RE = /^RMG-K (?:v(?:\d|dev(?:-|$))|\d)/;
 
 const ALL_PORTS: readonly PortIndex[] = [0, 1, 2, 3];
 
@@ -155,11 +167,19 @@ function stepLcg(seed: number, draws: number): number {
   return s;
 }
 
-function isRmgKClient(clientName: string): boolean {
-  return (
-    clientName === RMGK_CLIENT_EXACT ||
-    clientName.startsWith(RMGK_CLIENT_PREFIX)
-  );
+/**
+ * Matches real RMG-K C++ recorder `clientName` strings (`"RMG-K " + CoreGetVersion()`),
+ * such as `"RMG-K v0.9.16"`, `"RMG-K vdev-2503-661f2eaa"`, or `"RMG-K 0.9.16"`,
+ * while rejecting synthetic/converter strings such as `"RMG-K rmgr-resim"`,
+ * `"RMG-K test-fixture"`, `"RMG-K vtest"`, or `"PJ64KVE converter 2"`.
+ */
+function isRmgKRecorderClient(clientName: string): boolean {
+  return RMGK_RECORDER_CLIENT_RE.test(clientName);
+}
+
+/** Trims ASCII whitespace only, matching Rust so U+FEFF (BOM) is not stripped. */
+function trimAscii(value: string): string {
+  return value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
 }
 
 /**
@@ -205,9 +225,9 @@ function hasEmbeddedFrame0SaveForType(
 }
 
 /**
- * Assesses whether `replay` can be loaded back into RMG-K for exact
- * in-emulator replay, returning a three-tier verdict (`"replayable"`,
- * `"unsupported"`, or `"unknown"`) and every reason that contributed to it.
+ * Assesses whether `replay` can be loaded back into an emulator for exact
+ * playback, returning a three-tier verdict (`"replayable"`, `"unsupported"`,
+ * or `"unknown"`) and every reason that contributed to it.
  */
 export function assessEmulatorReplayability(
   replay: Replay,
@@ -262,7 +282,7 @@ export function assessEmulatorReplayability(
   const recognizedRom = getRecognizedRomByGoodName(header.goodName);
   if (!recognizedRom) {
     add(
-      ReplayabilityReasonTier.Unsupported,
+      ReplayabilityReasonTier.Unknown,
       ReplayabilityReasonCode.UnrecognizedRom,
       `ROM "${header.goodName}" is not a recognized Smash 64 build.`,
     );
@@ -275,16 +295,19 @@ export function assessEmulatorReplayability(
   }
 
   // --- Emulator & plugin provenance ---
-  if (!isRmgKClient(header.clientName)) {
+  if (!isRmgKRecorderClient(header.clientName)) {
     add(
       ReplayabilityReasonTier.Unknown,
       ReplayabilityReasonCode.UnverifiedEmulatorClient,
-      `Client "${header.clientName}" is not RMG-K; recordings from other emulators may desync.`,
+      `Client "${header.clientName}" is not a verified RMG-K recorder version string.`,
     );
   }
 
-  const rspPlugin = sessionSettings?.rspPlugin?.trim();
-  if (rspPlugin) {
+  const rspPlugin =
+    sessionSettings?.rspPlugin !== undefined
+      ? trimAscii(sessionSettings.rspPlugin)
+      : "";
+  if (rspPlugin.length > 0) {
     const lower = rspPlugin.toLowerCase();
     if (
       !lower.startsWith(MUPEN_RSP_PREFIX) ||
@@ -322,7 +345,7 @@ export function assessEmulatorReplayability(
       add(
         ReplayabilityReasonTier.Unknown,
         ReplayabilityReasonCode.UnverifiedCpuPort,
-        "Matches with CPU ports have not been verified end-to-end.",
+        "Matches with CPU ports have not been verified in the re-simulation harness.",
       );
     }
     if (seatedPorts.length !== 2) {
@@ -337,7 +360,7 @@ export function assessEmulatorReplayability(
   // --- Input representation & pause/countdown coverage ---
   if (!familyVersionValid || header.familyVersion < 6) {
     add(
-      ReplayabilityReasonTier.Unsupported,
+      ReplayabilityReasonTier.Unknown,
       ReplayabilityReasonCode.NonRawInputs,
       `smash64 familyVersion ${header.familyVersion} records processed fighter input instead of raw controller input.`,
     );
@@ -345,7 +368,7 @@ export function assessEmulatorReplayability(
 
   if (replay.hasPauseData !== true) {
     add(
-      ReplayabilityReasonTier.Unsupported,
+      ReplayabilityReasonTier.Unknown,
       ReplayabilityReasonCode.MissingPauseData,
       "Replay does not declare PauseFrame (0x0D) / countdown input coverage.",
     );
@@ -360,9 +383,9 @@ export function assessEmulatorReplayability(
     );
   } else if (sessionSettings.randomizeInterrupt) {
     add(
-      ReplayabilityReasonTier.Unsupported,
+      ReplayabilityReasonTier.Unknown,
       ReplayabilityReasonCode.RandomizedInterrupts,
-      "SessionSettings.randomizeInterrupt is enabled; interrupt jitter breaks deterministic replay.",
+      "SessionSettings.randomizeInterrupt was enabled (RMG-K offline default); matches often reproduce when replayed with 0, but deterministic timing is not guaranteed.",
     );
   }
 
@@ -379,24 +402,32 @@ export function assessEmulatorReplayability(
     add(
       ReplayabilityReasonTier.Unknown,
       ReplayabilityReasonCode.MidMatchSaveData,
-      "Non-frame-0 SaveData changes have not been verified end-to-end.",
+      "Non-frame-0 SaveData changes have not been verified in the re-simulation harness.",
     );
   }
 
   if (sessionSettings != null) {
-    // Only SaveSource.Blank (or saveType 5 = no save) is guaranteed blank.
-    // Legacy saveLoadingDisabled === true means "blank OR session-supplied"
-    // without embedded SaveData, so it cannot be treated as guaranteed blank.
-    const isSelfContainedSave =
-      sessionSettings.saveSource === SaveSource.Blank ||
-      sessionSettings.saveType === 5 ||
-      hasEmbeddedFrame0SaveForType(saveData, sessionSettings.saveType);
-    if (!isSelfContainedSave) {
+    if (sessionSettings.saveSource === SaveSource.EmulatorState) {
       add(
         ReplayabilityReasonTier.Unknown,
-        ReplayabilityReasonCode.ExternalSaveDependency,
-        "Match ran with non-blank or uncertain save memory and embeds no matching non-empty frame-0 SaveData.",
+        ReplayabilityReasonCode.EmulatorStateSaveSource,
+        "Save memory came from an emulator state (savestate or late join) and has not been verified.",
       );
+    } else {
+      // Only SaveSource.Blank (or saveType 5 = no save) is guaranteed blank.
+      // Legacy saveLoadingDisabled === true means "blank OR session-supplied"
+      // without embedded SaveData, so it cannot be treated as guaranteed blank.
+      const isSelfContainedSave =
+        sessionSettings.saveSource === SaveSource.Blank ||
+        sessionSettings.saveType === 5 ||
+        hasEmbeddedFrame0SaveForType(saveData, sessionSettings.saveType);
+      if (!isSelfContainedSave) {
+        add(
+          ReplayabilityReasonTier.Unknown,
+          ReplayabilityReasonCode.ExternalSaveDependency,
+          "Match ran with non-blank or uncertain save memory and embeds no matching non-empty frame-0 SaveData.",
+        );
+      }
     }
   }
 
@@ -411,7 +442,7 @@ export function assessEmulatorReplayability(
     add(
       ReplayabilityReasonTier.Unknown,
       ReplayabilityReasonCode.MidMatchCheatChange,
-      "Non-frame-0 cheat changes have not been verified end-to-end.",
+      "Non-frame-0 cheat changes have not been verified in the re-simulation harness.",
     );
   }
 
@@ -497,7 +528,7 @@ export function assessEmulatorReplayability(
       add(
         ReplayabilityReasonTier.Unknown,
         ReplayabilityReasonCode.UnverifiedItemsEnabled,
-        "Matches with items enabled have not been broadly verified end-to-end.",
+        "Matches with items enabled have not been broadly verified in the re-simulation harness.",
       );
     }
 
@@ -512,7 +543,7 @@ export function assessEmulatorReplayability(
       add(
         ReplayabilityReasonTier.Unknown,
         ReplayabilityReasonCode.UnverifiedTeamsEnabled,
-        "Team battles have not been verified end-to-end.",
+        "Team battles have not been verified in the re-simulation harness.",
       );
     }
 
@@ -531,18 +562,47 @@ export function assessEmulatorReplayability(
       add(
         ReplayabilityReasonTier.Unknown,
         ReplayabilityReasonCode.UnverifiedHandicapMode,
-        `Handicap mode "${matchSettings.handicapMode}" has not been verified end-to-end.`,
+        `Handicap mode "${matchSettings.handicapMode}" has not been verified in the re-simulation harness.`,
       );
     }
 
-    if (
+    // Verified gameType is per ROM: Timed Stock (3) on Smash Remix 2.0.1,
+    // Stock (2) on vanilla NTSC-J / NTSC-U.
+    if (header.goodName === GoodName.SmashRemix2_0_1) {
+      if (matchSettings.gameType !== GAME_TYPE_TIMED_STOCK) {
+        add(
+          ReplayabilityReasonTier.Unknown,
+          ReplayabilityReasonCode.UnverifiedGameType,
+          `Only Timed Stock (gameType 3) is verified on Smash Remix 2.0.1 (found gameType ${matchSettings.gameType}).`,
+        );
+      }
+    } else if (
+      header.goodName === GoodName.SuperSmashBros_J ||
+      header.goodName === GoodName.SuperSmashBros_U
+    ) {
+      if (matchSettings.gameType !== GAME_TYPE_STOCK) {
+        add(
+          ReplayabilityReasonTier.Unknown,
+          ReplayabilityReasonCode.UnverifiedGameType,
+          `Only Stock (gameType 2) is verified on vanilla Smash 64 (found gameType ${matchSettings.gameType}).`,
+        );
+      }
+    } else if (
       matchSettings.gameType !== GAME_TYPE_STOCK &&
       matchSettings.gameType !== GAME_TYPE_TIMED_STOCK
     ) {
       add(
         ReplayabilityReasonTier.Unknown,
         ReplayabilityReasonCode.UnverifiedGameType,
-        `Only Stock (2) and Timed Stock (3) matches are verified (found gameType ${matchSettings.gameType}).`,
+        `Game type ${matchSettings.gameType} has not been verified in the re-simulation harness.`,
+      );
+    }
+
+    if (matchSettings.damageRatio !== DEFAULT_DAMAGE_RATIO) {
+      add(
+        ReplayabilityReasonTier.Unknown,
+        ReplayabilityReasonCode.UnverifiedDamageRatio,
+        `Only default 100% damageRatio is verified (found ${matchSettings.damageRatio}%).`,
       );
     }
 
@@ -561,7 +621,7 @@ export function assessEmulatorReplayability(
       add(
         ReplayabilityReasonTier.Unknown,
         ReplayabilityReasonCode.NonZeroBackupErrorFlags,
-        `Non-zero backupErrorFlags (0x${matchSettings.backupErrorFlags.toString(16).padStart(2, "0")}) has not been verified end-to-end.`,
+        `Non-zero backupErrorFlags (0x${matchSettings.backupErrorFlags.toString(16).padStart(2, "0")}) has not been verified in the re-simulation harness.`,
       );
     }
 
@@ -681,7 +741,7 @@ export function assessEmulatorReplayability(
             add(
               ReplayabilityReasonTier.Unknown,
               ReplayabilityReasonCode.UnverifiedRemixMode,
-              `Smash Remix mode vsModeFlag=${globals.vsModeFlag} has not been verified end-to-end.`,
+              `Smash Remix mode vsModeFlag=${globals.vsModeFlag} has not been verified in the re-simulation harness.`,
             );
           }
         }
@@ -711,7 +771,7 @@ export function assessEmulatorReplayability(
             add(
               ReplayabilityReasonTier.Unknown,
               ReplayabilityReasonCode.UnverifiedRemixCssOverride,
-              "Non-default Remix CSS debug menu overrides have not been verified end-to-end.",
+              "Non-default Remix CSS debug menu overrides have not been verified in the re-simulation harness.",
             );
           }
         }
@@ -724,7 +784,7 @@ export function assessEmulatorReplayability(
         add(
           ReplayabilityReasonTier.Unknown,
           ReplayabilityReasonCode.UnverifiedRemixInputRewrite,
-          "Smash Remix Single Button Mode rewrites raw inputs and has not been verified end-to-end.",
+          "Smash Remix Single Button Mode rewrites raw inputs and has not been verified in the re-simulation harness.",
         );
       }
 
@@ -765,6 +825,7 @@ export function assessEmulatorReplayability(
     return true;
   };
 
+  let hasUnverifiedPausePort = false;
   const validatePauses = (): boolean => {
     if (pauses.length === 0) return true;
     if (!Number.isInteger(finalFrame) || finalFrame < 0) return false;
@@ -778,11 +839,27 @@ export function assessEmulatorReplayability(
       ) {
         return false;
       }
+      if (
+        !Number.isInteger(span.pausingPort) ||
+        span.pausingPort < 0 ||
+        span.pausingPort > 3
+      ) {
+        return false;
+      }
+      if (matchStart.slotType[span.pausingPort] !== "human") {
+        hasUnverifiedPausePort = true;
+      }
       prevAfter = span.afterFrame;
       if (span.frames.length === 0) return false;
       for (let i = 0; i < span.frames.length; i++) {
         const pf = span.frames[i]!;
-        if (pf.frame !== span.afterFrame || pf.pauseIndex !== i) return false;
+        if (
+          pf.frame !== span.afterFrame ||
+          pf.pauseIndex !== i ||
+          pf.pausingPort !== span.pausingPort
+        ) {
+          return false;
+        }
         for (const p of ALL_PORTS) {
           if (pf.ports[p] === undefined) return false;
         }
@@ -804,10 +881,17 @@ export function assessEmulatorReplayability(
       `MatchEnd.finalFrame (${finalFrame}) is not a valid integer.`,
     );
   } else if (finalFrame >= 0) {
+    if (countdownFrames.length === 0) {
+      add(
+        ReplayabilityReasonTier.Unknown,
+        ReplayabilityReasonCode.MissingCountdownFrames,
+        "Replay has no pre-match countdown frames (may have started mid-match or from a converter that omits countdown).",
+      );
+    }
+    const countdownValid = validateCountdown();
+    const pausesValid = validatePauses();
     let validStream =
-      frames.length === finalFrame + 1 &&
-      validateCountdown() &&
-      validatePauses();
+      frames.length === finalFrame + 1 && countdownValid && pausesValid;
     if (validStream) {
       for (let i = 0; i < frames.length; i++) {
         const frame = frames[i]!;
@@ -831,6 +915,13 @@ export function assessEmulatorReplayability(
         "Recorded ongoing, countdown, or pause frames are non-contiguous or missing required inputs.",
       );
     }
+    if (hasUnverifiedPausePort) {
+      add(
+        ReplayabilityReasonTier.Unknown,
+        ReplayabilityReasonCode.UnverifiedPausePort,
+        "A pause was initiated by an unseated or CPU port, which can diverge on replay.",
+      );
+    }
   } else {
     // Match ended before GO (during countdown): spec §4.2/§4.3 requires finalFrame === -1
     const validCountdownAbort =
@@ -851,17 +942,20 @@ export function assessEmulatorReplayability(
   if (unsupported.length > 0) {
     return {
       status: ReplayabilityStatus.Unsupported,
+      complete: true,
       reasons: [...unsupported, ...unknown],
     };
   }
   if (unknown.length > 0) {
     return {
       status: ReplayabilityStatus.Unknown,
+      complete: true,
       reasons: unknown,
     };
   }
   return {
     status: ReplayabilityStatus.Replayable,
+    complete: true,
     reasons: [],
   };
 }
