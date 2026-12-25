@@ -25,12 +25,13 @@ import type { PortIndex, Replay, SaveDataGroup } from "./types.js";
 /**
  * Three-tier classification of whether an `.rmgr` replay can be loaded back
  * into an emulator for exact playback:
- * - `"replayable"`: matches a configuration extrapolated from `fv5`
- *   re-simulation results in the `rmgr-resim` headless harness driving
- *   `libmupen64plus` (no `fv6` or `fv7` `.rmgr` re-simulation has been logged
- *   yet, and RMG-K itself does not yet implement `.rmgr` playback; also note
- *   that the current recorder only records match-start `frame === 0` cheats,
- *   and frame-0 cheat playback itself has not been verified end-to-end).
+ * - `"replayable"`: matches a configuration tested end-to-end on
+ *   `familyVersion` 7 files written by RMG-K's recorder on vanilla J, vanilla
+ *   NA, and Smash Remix 2.0.1 in the headless `rmgr-resim` (`libmupen64plus`)
+ *   harness. Still extrapolated or untested: `familyVersion` 6, frame-0 cheats
+ *   (the current recorder only logs match-start `frame === 0` cheats),
+ *   standard stages outside the test runs, and vanilla recordings made on
+ *   another platform. RMG-K itself does not yet implement `.rmgr` playback.
  * - `"unsupported"`: known not to replay accurately (missing required data or
  *   known unreplayable mode/configuration).
  * - `"unknown"`: not proven broken, but outside the verified envelope or
