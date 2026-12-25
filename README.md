@@ -510,6 +510,45 @@ Zone"):
 getStageName(0x0e, { goodName: replay.header.goodName });
 ```
 
+## In-emulator replayability heuristic
+
+`assessEmulatorReplayability(replay)` classifies whether a parsed replay can be
+loaded back into RMG-K for exact in-emulator playback, returning a three-tier
+`status` (`"replayable"`, `"unsupported"`, or `"unknown"`) and a list of
+structured `reasons` (`"unsupported"` reasons first, then `"unknown"`):
+
+```ts
+import {
+  assessEmulatorReplayability,
+  ReplayabilityStatus,
+} from "@hopskipnfall/rmgr";
+
+const report = assessEmulatorReplayability(replay);
+if (report.status !== ReplayabilityStatus.Replayable) {
+  for (const reason of report.reasons) {
+    console.log(`[${reason.tier}] ${reason.code}: ${reason.message}`);
+  }
+}
+```
+
+- **`"replayable"`** — matches an empirically verified RMG-K configuration
+  (vanilla NTSC-J/NTSC-U or Smash Remix 2.0.1, `familyVersion` 6–7 raw inputs
+  with pause/countdown support, verified pre-init `sceneSeed` matching `rngSeed`
+  via the LCG, deterministic `SessionSettings`, self-contained save memory,
+  verified 2P Stock / Timed Stock ruleset and standard VS stage, complete
+  scene-switch `RemixSettings` on Remix, and contiguous frame/countdown/pause
+  inputs).
+- **`"unsupported"`** — known not to replay accurately (non-`smash64` or
+  unrecognized ROM, pre-raw-input `familyVersion < 6`, missing or invalid
+  `sceneSeed`, randomized interrupts, missing/malformed/fallback
+  `RemixSettings`, known unreplayable Remix modes such as King of the Hill,
+  12-Character Battle, Tag Team, and Salty Runback, or missing frame inputs).
+- **`"unknown"`** — not proven broken, but outside the verified envelope or
+  carrying uncertain provenance (non-RMG-K clients such as PJ64KVE converters,
+  non-mupen64plus RSP plugins, `19XX TE 1.6`, external saves without embedded
+  frame-0 `SaveData`, mid-match cheat or save changes, unverified stages/modes/
+  player counts/items/CPUs/teams, Remix CSS debug overrides, or Sonic).
+
 ## Design notes
 
 - **No classes, no hidden state.** `parseReplay`/`serializeReplay` are pure
