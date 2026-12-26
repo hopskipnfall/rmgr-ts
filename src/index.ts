@@ -15,6 +15,16 @@ export {
 export type { PortFrame } from "./query.js";
 export { deriveProcessedInput, inputKind } from "./input.js";
 export type { ControllerInput, InputKind } from "./input.js";
+export {
+  ReplayabilityReasonCode,
+  ReplayabilityReasonTier,
+  ReplayabilityStatus,
+  assessEmulatorReplayability,
+} from "./replayability.js";
+export type {
+  ReplayabilityReason,
+  ReplayabilityReport,
+} from "./replayability.js";
 
 export {
   REMIX_2_0_1_SRAM_REVISION,

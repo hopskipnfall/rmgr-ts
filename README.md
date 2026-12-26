@@ -510,6 +510,58 @@ Zone"):
 getStageName(0x0e, { goodName: replay.header.goodName });
 ```
 
+## In-emulator replayability heuristic
+
+`assessEmulatorReplayability(replay)` classifies whether a parsed replay can be
+loaded back into an emulator for exact playback, returning a three-tier
+`status` (`"replayable"`, `"unsupported"`, or `"unknown"`), `complete: true`,
+and a list of structured `reasons` (`"unsupported"` reasons first, then
+`"unknown"`):
+
+```ts
+import {
+  assessEmulatorReplayability,
+  ReplayabilityStatus,
+} from "@hopskipnfall/rmgr";
+
+const report = assessEmulatorReplayability(replay);
+if (report.status !== ReplayabilityStatus.Replayable) {
+  for (const reason of report.reasons) {
+    console.log(`[${reason.tier}] ${reason.code}: ${reason.message}`);
+  }
+}
+```
+
+- **`"replayable"`** — matches a configuration tested end-to-end on
+  `familyVersion` 7 files written by RMG-K's recorder on vanilla J, vanilla NA,
+  and Smash Remix 2.0.1 in the headless `rmgr-resim` (`libmupen64plus`)
+  harness: a real RMG-K recorder version string on vanilla J/NA (2P Stock) or
+  Smash Remix 2.0.1 (2P Timed Stock), `familyVersion` 6–7 raw inputs with
+  pause/countdown support and non-empty countdown frames, verified pre-init
+  `sceneSeed` matching `rngSeed` via the LCG, deterministic `SessionSettings`
+  (`randomizeInterrupt: false`), self-contained save memory (not
+  `EmulatorState`), default 100% `damageRatio`, standard VS stage, complete
+  scene-switch `RemixSettings` on Remix, and contiguous frame/countdown/pause
+  inputs (with pauses initiated only by seated human ports). Still extrapolated
+  or untested: `familyVersion` 6, frame-0 cheats (the current RMG-K recorder
+  only logs match-start `frame === 0` cheats), standard stages outside the test
+  runs, and vanilla recordings made on another platform. RMG-K itself does not
+  yet implement `.rmgr` playback.
+- **`"unsupported"`** — known not to replay accurately (non-`smash64` family,
+  missing `MatchSettings`/`SessionSettings`, missing or invalid `sceneSeed`,
+  malformed `SaveData`, missing/malformed/fallback `RemixSettings`, known
+  unreplayable Remix modes such as King of the Hill, 12-Character Battle, Tag
+  Team, and Salty Runback, or missing/non-contiguous frame inputs).
+- **`"unknown"`** — not proven broken, but outside the verified envelope or
+  carrying uncertain provenance (unrecognized ROM builds, `19XX TE 1.6`,
+  non-RMG-K recorder clients such as `RMG-K rmgr-resim` or PJ64KVE converters,
+  non-mupen64plus RSP plugins, `familyVersion < 6`, missing `PauseFrame`
+  declaration or missing countdown frames, unseated/CPU pause ports,
+  `randomizeInterrupt: true`, `SaveSource.EmulatorState` or external saves
+  without matching frame-0 `SaveData`, non-frame-0 cheat or save changes,
+  non-100% `damageRatio`, unverified stages/modes/player counts/items/CPUs/
+  teams, Remix CSS debug overrides, or Sonic).
+
 ## Design notes
 
 - **No classes, no hidden state.** `parseReplay`/`serializeReplay` are pure

@@ -1454,7 +1454,12 @@ describe("parseReplay smash64 familyVersion 3 and 4 (countdown & pauses)", () =>
     expect(parsed.header.goodName).toBe(
       "Nintendo All-Star! Dairantou Smash Brothers (J) [!]",
     );
-    expect(parsed.matchStart.playerNames).toEqual(["nue", "toKa", "", ""]);
+    expect(parsed.matchStart.playerNames).toEqual([
+      "Player 1",
+      "Player 2",
+      "",
+      "",
+    ]);
     expect(parsed.matchSettings?.sceneSeedValid).toBe(true);
     expect(parsed.matchSettings?.sceneSeed).toBe(-1009147660);
     expect(parsed.matchSettings?.sceneSeedDraws).toBe(3);

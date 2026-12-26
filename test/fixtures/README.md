@@ -7,3 +7,6 @@
   `gfxPlugin` ending in `é`, a 31-byte `rspPlugin`, `frameBufferEmulation` 1). It
   holds no real match data.
 - `writer-v5-*.rmgr`, `real-v4-trimmed.rmgr`: earlier writer outputs.
+- `synthetic-v7-replayable.rmgr`: a synthetic `smash64` `familyVersion` 7 file
+  with a real-style RMG-K client string, a countdown frame, and placeholder
+  player names, shared with `rmgr-rs` to cover the `"replayable"` tier.
