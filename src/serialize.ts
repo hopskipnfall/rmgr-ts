@@ -22,6 +22,8 @@ import {
   MATCH_SETTINGS_SIZE_FAMILY_V6,
   PLAYER_NAME_WIDTH,
   REMIX_SETTINGS_CHUNK_ELEMENTS,
+  ROM_PATCH_ID_WIDTH,
+  ROM_PATCH_PARAM_WIDTH,
   SAVE_DATA_CHUNK_BYTES,
   SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
@@ -43,6 +45,7 @@ import type {
   PauseSpan,
   PortIndex,
   RemixSettingsData,
+  RomPatch,
   SaveDataGroup,
   SerializableReplay,
   SessionSettings,
@@ -88,6 +91,7 @@ interface EventPayloadsOptions {
   readonly extendedSessionSettings: boolean;
   readonly includeCheatCode: boolean;
   readonly includeSaveData: boolean;
+  readonly includeRomPatch: boolean;
 }
 
 /** Declares each event's payload size (`docs/RMGR_SPEC.md` §5.0). */
@@ -116,6 +120,9 @@ function writeEventPayloads(
   }
   if (options.includeSaveData) {
     entries.push([EventCode.SaveData, EVENT_PAYLOAD_SIZES[EventCode.SaveData]]);
+  }
+  if (options.includeRomPatch) {
+    entries.push([EventCode.RomPatch, EVENT_PAYLOAD_SIZES[EventCode.RomPatch]]);
   }
   if (options.isSmash64) {
     entries.push(
@@ -337,6 +344,72 @@ function writeSaveDataGroup(w: BinaryWriter, group: SaveDataGroup): void {
     w.writeU32(offset);
     w.writeBytes(chunk);
   }
+}
+
+const utf8Encoder = new TextEncoder();
+
+function writeRomPatch(w: BinaryWriter, patch: RomPatch): void {
+  if (!isValidU8(patch.kind)) {
+    throw new Error(
+      `invalid RomPatch.kind (${patch.kind}): must be an integer in 0..${MAX_U8}`,
+    );
+  }
+  if (!isValidU8(patch.fixNumber)) {
+    throw new Error(
+      `invalid RomPatch.fixNumber (${patch.fixNumber}): must be an integer in 0..${MAX_U8}`,
+    );
+  }
+  if (typeof patch.hash !== "bigint") {
+    throw new TypeError(
+      `invalid RomPatch.hash (${String(patch.hash)}): expected a bigint in 0n..${MAX_U64}n`,
+    );
+  }
+  if (patch.hash < 0n || patch.hash > MAX_U64) {
+    throw new RangeError(
+      `invalid RomPatch.hash (${patch.hash}): must be a bigint in 0n..${MAX_U64}n`,
+    );
+  }
+  if (typeof patch.id !== "string") {
+    throw new TypeError(
+      `invalid RomPatch.id (${String(patch.id)}): expected a string`,
+    );
+  }
+  if (patch.id.includes("\0")) {
+    throw new Error(
+      `invalid RomPatch.id (${JSON.stringify(patch.id)}): must not contain NUL`,
+    );
+  }
+  const idBytes = utf8Encoder.encode(patch.id).byteLength;
+  if (idBytes > ROM_PATCH_ID_WIDTH) {
+    throw new Error(
+      `invalid RomPatch.id (${JSON.stringify(patch.id)}): ${idBytes} UTF-8 bytes exceeds ${ROM_PATCH_ID_WIDTH}-byte limit`,
+    );
+  }
+  if (typeof patch.param !== "string") {
+    throw new TypeError(
+      `invalid RomPatch.param (${String(patch.param)}): expected a string`,
+    );
+  }
+  if (patch.param.includes("\0")) {
+    throw new Error(
+      `invalid RomPatch.param (${JSON.stringify(patch.param)}): must not contain NUL`,
+    );
+  }
+  const paramBytes = utf8Encoder.encode(patch.param).byteLength;
+  if (paramBytes > ROM_PATCH_PARAM_WIDTH) {
+    throw new Error(
+      `invalid RomPatch.param: ${paramBytes} UTF-8 bytes exceeds ${ROM_PATCH_PARAM_WIDTH}-byte limit`,
+    );
+  }
+
+  w.writeU8(EventCode.RomPatch);
+  w.writeU8(patch.kind);
+  w.writeU8(patch.fixNumber);
+  w.writeU8(0);
+  w.writeU8(0);
+  w.writeBigU64(patch.hash);
+  w.writeFixedString(patch.id, ROM_PATCH_ID_WIDTH);
+  w.writeFixedString(patch.param, ROM_PATCH_PARAM_WIDTH);
 }
 
 function writeRemixSettingsKind(
@@ -942,6 +1015,15 @@ export async function serializeReplay(
     hasSaveDataGroups ||
     (sessionSettings !== null && !isLegacySessionSettings);
 
+  const hasRomPatches =
+    replay.romPatches !== undefined && replay.romPatches.length > 0;
+  if (replay.hasRomPatchData === false && hasRomPatches) {
+    throw new Error(
+      "cannot set hasRomPatchData to false when romPatches is non-empty",
+    );
+  }
+  const includeRomPatch = replay.hasRomPatchData === true || hasRomPatches;
+
   const hasRemixSettingsObj =
     replay.remixSettings !== undefined && replay.remixSettings !== null;
   if (
@@ -1093,6 +1175,7 @@ export async function serializeReplay(
     extendedSessionSettings,
     includeCheatCode,
     includeSaveData,
+    includeRomPatch,
   });
   writeMatchStart(eventStream, replay.matchStart);
   if (sessionSettings !== null) {
@@ -1103,6 +1186,9 @@ export async function serializeReplay(
   }
   for (const group of replay.saveData ?? []) {
     writeSaveDataGroup(eventStream, group);
+  }
+  for (const patch of replay.romPatches ?? []) {
+    writeRomPatch(eventStream, patch);
   }
   if (isSmash64 && replay.matchSettings) {
     writeMatchSettings(

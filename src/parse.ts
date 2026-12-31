@@ -21,6 +21,8 @@ import {
   MIN_READABLE_FORMAT_VERSION,
   PLAYER_NAME_WIDTH,
   REMIX_SETTINGS_CHUNK_ELEMENTS,
+  ROM_PATCH_ID_WIDTH,
+  ROM_PATCH_PARAM_WIDTH,
   SAVE_DATA_CHUNK_BYTES,
   SMASH_64_FAMILY,
   STATE_FRAME_SIZE_SCHEMA_1,
@@ -51,6 +53,7 @@ import type {
   RemixStageSettings,
   Replay,
   ReplayHeader,
+  RomPatch,
   SaveDataGroup,
   SessionSettings,
   StateFrame,
@@ -214,6 +217,16 @@ function parseCheatCode(reader: BinaryReader): CheatCode {
   const address = reader.readU32();
   const value = reader.readU32();
   return { frame, cheatIndex, address, value };
+}
+
+function parseRomPatch(reader: BinaryReader): RomPatch {
+  const kind = reader.readU8();
+  const fixNumber = reader.readU8();
+  reader.skip(2); // reserved
+  const hash = reader.readBigU64();
+  const id = reader.readFixedUtf8String(ROM_PATCH_ID_WIDTH);
+  const param = reader.readFixedUtf8String(ROM_PATCH_PARAM_WIDTH);
+  return { kind, fixNumber, hash, id, param };
 }
 
 interface RawSaveDataChunk {
@@ -696,6 +709,8 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
   const cheatCodes: CheatCode[] = [];
   let hasCheatCodeData: boolean;
   let hasSaveData: boolean;
+  const romPatches: RomPatch[] = [];
+  let hasRomPatchData: boolean;
   let matchSettings: MatchSettings | null = null;
   let hasRemixSettings: boolean;
   let matchEnd: MatchEnd | undefined;
@@ -816,6 +831,7 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     const declaredSizes = parseEventPayloads(reader);
     hasCheatCodeData = declaredSizes.has(EventCode.CheatCode);
     hasSaveData = declaredSizes.has(EventCode.SaveData);
+    hasRomPatchData = declaredSizes.has(EventCode.RomPatch);
     hasPauseData = isSmash64 && declaredSizes.has(EventCode.PauseFrame);
     hasRemixSettings = isSmash64 && declaredSizes.has(EventCode.RemixSettings);
     hasItemHolderData =
@@ -979,6 +995,15 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
               invalidSaveKinds.add(chunk.kind);
             }
           }
+          break;
+        }
+        case EventCode.RomPatch: {
+          const patch = readKnownPayload(
+            reader,
+            requireDeclaredSize(declaredSizes, EventCode.RomPatch, "RomPatch"),
+            parseRomPatch,
+          );
+          romPatches.push(patch);
           break;
         }
         case EventCode.InputFrame: {
@@ -1361,6 +1386,8 @@ export async function parseReplay(data: Uint8Array): Promise<Replay> {
     saveData,
     hasSaveData,
     malformedSaveDataKinds,
+    romPatches,
+    hasRomPatchData,
     matchSettings,
     remixSettings,
     hasRemixSettings,

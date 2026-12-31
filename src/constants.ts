@@ -85,6 +85,8 @@ export const EventCode = {
   SaveData: 0x0e,
   /** `smash64` family extension only (added in `familyVersion` 5; `docs/RMGR_SPEC.md` §5.8). */
   RemixSettings: 0x0f,
+  /** Core - in-memory ROM patch applied before boot (`docs/RMGR_SPEC.md` §4.7). */
+  RomPatch: 0x10,
 } as const;
 
 export type EventCode = (typeof EventCode)[keyof typeof EventCode];
@@ -112,7 +114,15 @@ export const EVENT_PAYLOAD_SIZES: Readonly<Record<EventCode, number>> = {
   [EventCode.PauseFrame]: 14,
   [EventCode.SaveData]: 272,
   [EventCode.RemixSettings]: 268,
+  [EventCode.RomPatch]: 300,
 };
+
+/** Payload size of `RomPatch` (`0x10`), in bytes (`docs/RMGR_SPEC.md` §4.7). */
+export const ROM_PATCH_SIZE = 300;
+/** Fixed width of `RomPatch.id`, in bytes. */
+export const ROM_PATCH_ID_WIDTH = 32;
+/** Fixed width of `RomPatch.param`, in bytes. */
+export const ROM_PATCH_PARAM_WIDTH = 256;
 
 /**
  * `ItemUpdate`'s legacy payload size (v5 recorder schema 1), ending after
@@ -247,6 +257,37 @@ export const SaveDataKind = {
 } as const;
 
 export type SaveDataKind = (typeof SaveDataKind)[keyof typeof SaveDataKind];
+
+/** `RomPatch.kind` values (`docs/RMGR_SPEC.md` §4.7). */
+export const RomPatchKind = {
+  /** Small emulator game fix. */
+  GameFix: 1,
+  /** Host-selected game option pack. */
+  GameOption: 2,
+} as const;
+
+export type RomPatchKind = (typeof RomPatchKind)[keyof typeof RomPatchKind];
+
+/** Known `RomPatch.fixNumber` values for `kind === RomPatchKind.GameFix` (`docs/RMGR_SPEC.md` §4.7). */
+export const GameFixNumber = {
+  /** Smash 64 VS CSS controller-search bounds fix (no effect during a match). */
+  CssControllerSearch: 0,
+  /** Smash Remix 2.0.1 DK/Marina cargo pick-up damage stale-value fix. */
+  RemixCargoPickupDamage: 1,
+  /** Smash Remix 2.0.1 Japanese character and Shield Stun: Japanese parity fix. */
+  RemixJapaneseParity: 2,
+} as const;
+
+export type GameFixNumber = (typeof GameFixNumber)[keyof typeof GameFixNumber];
+
+/** Spec §4.7 64-bit FNV-1a hash of game fix `0` on all recognized builds except vanilla JP. */
+export const GAME_FIX_0_HASH_DEFAULT = 0x9e715e6be0cba88cn;
+/** Spec §4.7 64-bit FNV-1a hash of game fix `0` on vanilla JP (`Nintendo All-Star! Dairantou Smash Brothers (J) [!]`). */
+export const GAME_FIX_0_HASH_VANILLA_JP = 0xfeac955eed3527f7n;
+/** Spec §4.7 64-bit FNV-1a hash of game fix `1` on `SmashRemix2.0.1`. */
+export const GAME_FIX_1_HASH_REMIX_2_0_1 = 0xb88d4079c74378cbn;
+/** Spec §4.7 64-bit FNV-1a hash of game fix `2` on `SmashRemix2.0.1`. */
+export const GAME_FIX_2_HASH_REMIX_2_0_1 = 0x5033ac26e99b921cn;
 
 /** `RemixSettings` table kind identifiers (`docs/RMGR_SPEC.md` §5.8). */
 export const RemixSettingsKind = {

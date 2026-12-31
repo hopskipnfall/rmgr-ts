@@ -9,6 +9,8 @@ export type Language = "en" | "ja";
 
 export const GoodName = {
   SmashRemix2_0_1: "SmashRemix2.0.1",
+  SmashRemix2_0_0: "SmashRemix2.0.0",
+  SmashRemix1_5_2: "SmashRemix1.5.2",
   SuperSmashBros_U: "Super Smash Bros. (U) [!]",
   SuperSmashBros_J: "Nintendo All-Star! Dairantou Smash Brothers (J) [!]",
   /** 19XXTE 1.6 (NA). */
@@ -38,7 +40,7 @@ export interface RecognizedRom {
 }
 
 /**
- * The four ROM builds the recorder recognizes by MD5, in the order the spec
+ * The six ROM builds the recorder recognizes by MD5, in the order the spec
  * lists them. A file written for any other ROM has an empty `gameFamily`. The
  * MD5s come from the recorder's recognized-ROM table (RMG-K
  * `Source/RMG-Core/Replay/ReplaySession.cpp`); the spec names the builds but
@@ -49,6 +51,16 @@ export const RECOGNIZED_ROMS: readonly RecognizedRom[] = [
     md5: "2b2d6b295106c54216b7fc7a2f14346e",
     goodName: GoodName.SmashRemix2_0_1,
     description: "Smash Remix 2.0.1",
+  },
+  {
+    md5: "43571020fa5ddb138bbd7f64a8c9c0d4",
+    goodName: GoodName.SmashRemix2_0_0,
+    description: "Smash Remix 2.0.0",
+  },
+  {
+    md5: "18ec45dd6c723aab1f2d6577c68164f2",
+    goodName: GoodName.SmashRemix1_5_2,
+    description: "Smash Remix 1.5.2",
   },
   {
     md5: "f7c52568a31aadf26e14dc2b6416b2ed",
@@ -1626,12 +1638,33 @@ function resolvePredicateOptions(
   };
 }
 
+function buildRemix152CharacterNames(
+  source: Readonly<Record<number, string>>,
+): Readonly<Record<number, string>> {
+  const result: Record<number, string> = {};
+  for (const [rawId, name] of Object.entries(source)) {
+    const id = Number(rawId);
+    if (id <= 0x47) {
+      result[id] = name;
+    }
+  }
+  for (let id = 0x48; id <= 0x59; id++) {
+    const shifted = source[id + 5];
+    if (shifted !== undefined) {
+      result[id] = shifted;
+    }
+  }
+  return result;
+}
+
+const CHARACTER_NAMES_REMIX_1_5_2: Readonly<Record<number, string>> =
+  buildRemix152CharacterNames(CHARACTER_NAMES);
+const CHARACTER_NAMES_REMIX_1_5_2_JA: Readonly<Record<number, string>> =
+  buildRemix152CharacterNames(CHARACTER_NAMES_JA);
+
 class StandardGameDefinitions implements GameDefinitions {
   readonly goodName: string;
-  readonly characterNames = {
-    en: CHARACTER_NAMES,
-    ja: CHARACTER_NAMES_JA,
-  };
+  readonly characterNames: GameDefinitions["characterNames"];
   readonly stageNames: GameDefinitions["stageNames"];
   readonly actionStateNames = {
     en: ACTION_STATE_NAMES,
@@ -1640,6 +1673,18 @@ class StandardGameDefinitions implements GameDefinitions {
 
   constructor(goodName: string = GoodName.SmashRemix2_0_1) {
     this.goodName = goodName;
+    // On SmashRemix1.5.2, IDs 0x48-0x59 are shifted 5 earlier than 2.0.x
+    // (0x4D-0x5E) and 0x5A-0x60 do not exist (docs/RMGR_SPEC.md section 8.1).
+    this.characterNames =
+      goodName === GoodName.SmashRemix1_5_2
+        ? {
+            en: CHARACTER_NAMES_REMIX_1_5_2,
+            ja: CHARACTER_NAMES_REMIX_1_5_2_JA,
+          }
+        : {
+            en: CHARACTER_NAMES,
+            ja: CHARACTER_NAMES_JA,
+          };
     // On 19XXTE, stage 0x0E is "Battlefield" (Duel Zone in vanilla;
     // docs/RMGR_SPEC.md section 5).
     const te =
@@ -2539,16 +2584,68 @@ const REMIX_SETTING_VALUE_NAMES: Readonly<Record<string, readonly string[]>> = {
   ...REMIX_STAGE_SETTING_VALUE_NAMES,
 };
 
+const REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL: readonly string[] = [
+  "Off",
+  "7% Damage",
+  "Lava Floor",
+  "Shield-Break",
+  "Instant K.O.",
+  "Force Taunt",
+  "Bury",
+  "Laugh Track",
+  "Egg",
+  "Random",
+];
+
+const REMIX_2_0_0_SETTING_OVERRIDES: Readonly<
+  Record<string, readonly string[]>
+> = {
+  japaneseStunSleep: ["Off"],
+  punishFailedZCancel: REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL,
+};
+
+const REMIX_1_5_2_SETTING_OVERRIDES: Readonly<
+  Record<string, readonly string[]>
+> = {
+  hitlag: ["Normal", "Japanese", "Melee", "None"],
+  di: ["Normal", "Japanese"],
+  shieldStun: ["Default", "Japanese"],
+  punishFailedZCancel: REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL,
+  chargeSmashes: ["Off", "On"],
+  // Settings absent in 1.5.2 (always 0 in real files; spec §5.1.1)
+  japaneseStunSleep: ["Off"],
+  rage: ["Off"],
+  parrying: ["Off"],
+  gameSpeed: ["1/1"],
+  specialZoom: ["Off"],
+  singleButtonMode: ["Off"],
+  allItemsRDropAerial: ["Off"],
+  moveStaling: ["Default"],
+  stopwatchItem: ["Default"],
+};
+
 /**
  * Human-readable name for one Remix Gameplay/Stage Setting's raw value,
- * e.g. `getRemixSettingValueName("hitlag", 2)` → `"Melee"`. Falls back to
- * a bare-number placeholder for an out-of-range value or an unrecognized
- * field name - never throws. See `docs/RMGR_SPEC.md` §5.1.1/§5.1.2.
+ * e.g. `getRemixSettingValueName("hitlag", 2)` → `"Melee"`. Pass `goodName`
+ * (e.g. `GoodName.SmashRemix2_0_0` or `GoodName.SmashRemix1_5_2`) to resolve
+ * older Smash Remix option tables (`docs/RMGR_SPEC.md` §5.1.1/§5.1.2); omits
+ * or defaults to `SmashRemix2.0.1`. Falls back to a bare-number placeholder
+ * for an out-of-range value or an unrecognized field name - never throws.
  */
 export function getRemixSettingValueName(
   field: RemixSettingField | string,
   value: number,
+  goodName?: string,
 ): string {
-  const names = REMIX_SETTING_VALUE_NAMES[field];
+  let names: readonly string[] | undefined;
+  if (goodName === GoodName.SmashRemix2_0_0) {
+    names =
+      REMIX_2_0_0_SETTING_OVERRIDES[field] ?? REMIX_SETTING_VALUE_NAMES[field];
+  } else if (goodName === GoodName.SmashRemix1_5_2) {
+    names =
+      REMIX_1_5_2_SETTING_OVERRIDES[field] ?? REMIX_SETTING_VALUE_NAMES[field];
+  } else {
+    names = REMIX_SETTING_VALUE_NAMES[field];
+  }
   return names?.[value] ?? `${field} ${value}`;
 }

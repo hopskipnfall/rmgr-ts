@@ -144,6 +144,24 @@ export interface SaveDataGroup {
 }
 
 /**
+ * Core event (`0x10`). One ROM patch applied in memory before boot
+ * (`docs/RMGR_SPEC.md` §4.7). Placed after `SaveData` and before any
+ * game-family event, one event per change.
+ */
+export interface RomPatch {
+  /** `1` (`RomPatchKind.GameFix`) or `2` (`RomPatchKind.GameOption`); other values are reserved. */
+  readonly kind: number;
+  /** Fix number for `kind === 1`; `0` for `kind === 2`. */
+  readonly fixNumber: number;
+  /** 64-bit FNV-1a hash (`u64`) of the applied patches. */
+  readonly hash: bigint;
+  /** Option id for `kind === 2` (up to 32 UTF-8 bytes), `""` for `kind === 1`. */
+  readonly id: string;
+  /** Option choice for `kind === 2` (up to 256 UTF-8 bytes), `""` if none or for `kind === 1`. */
+  readonly param: string;
+}
+
+/**
  * `smash64` game-family extension event. Present only when
  * `ReplayHeader.gameFamily === "smash64"`. Written exactly once,
  * immediately after `MatchStart`.
@@ -805,6 +823,18 @@ export interface Replay {
    * populated by `parseReplay`.
    */
   readonly malformedSaveDataKinds?: readonly number[];
+  /**
+   * In-memory ROM patches (`0x10`, `docs/RMGR_SPEC.md` §4.7) applied before
+   * boot, in stream order. Check `hasRomPatchData` to distinguish "not patched"
+   * from "predates RomPatch". Always populated by `parseReplay`.
+   */
+  readonly romPatches?: readonly RomPatch[];
+  /**
+   * `true` when `EventPayloads` declared `RomPatch` (`0x10`), meaning
+   * `romPatches` is authoritative (`[]` means not patched). Always populated
+   * by `parseReplay`.
+   */
+  readonly hasRomPatchData?: boolean;
   /** `null` when `header.gameFamily` is `""` or not `"smash64"` (core-only / unrecognized game family). */
   readonly matchSettings: MatchSettings | null;
   /**
@@ -936,6 +966,13 @@ export interface SerializableReplay {
    * provided), `EventPayloads` declares `0x0E`.
    */
   readonly hasSaveData?: boolean;
+  /** Optional core `RomPatch` (`0x10`) events. Written after `SaveData` and before `MatchSettings`. */
+  readonly romPatches?: readonly RomPatch[];
+  /**
+   * Forward `replay.hasRomPatchData` when re-serializing. When `true` (or when
+   * `romPatches` is non-empty), `EventPayloads` declares `0x10`.
+   */
+  readonly hasRomPatchData?: boolean;
   readonly matchSettings?: MatchSettings | null;
   /**
    * Which representation the `InputFrame`s you pass hold, for `smash64` files

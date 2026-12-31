@@ -1,7 +1,13 @@
 import {
   FORMAT_VERSION,
+  GAME_FIX_0_HASH_DEFAULT,
+  GAME_FIX_0_HASH_VANILLA_JP,
+  GAME_FIX_1_HASH_REMIX_2_0_1,
+  GAME_FIX_2_HASH_REMIX_2_0_1,
+  GameFixNumber,
   RemixSettingsCaptureSource,
   RemixSettingsKind,
+  RomPatchKind,
   SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
   SaveDataKind,
@@ -14,13 +20,17 @@ import {
   getRecognizedRomByGoodName,
 } from "./lookups.js";
 import {
+  REMIX_1_5_2_SRAM_REVISION,
+  REMIX_1_5_2_TOGGLE_COUNT,
+  REMIX_2_0_0_SRAM_REVISION,
+  REMIX_2_0_0_TOGGLE_COUNT,
   REMIX_2_0_1_SRAM_REVISION,
   REMIX_2_0_1_TOGGLE_COUNT,
   REMIX_2_0_1_TOGGLE_INDEX,
   getRemixCssDebugMenu,
   getRemixModeGlobals,
 } from "./remixSettings.js";
-import type { PortIndex, Replay, SaveDataGroup } from "./types.js";
+import type { PortIndex, Replay, RomPatch, SaveDataGroup } from "./types.js";
 
 /**
  * Three-tier classification of whether an `.rmgr` replay can be loaded back
@@ -78,11 +88,13 @@ export const ReplayabilityReasonCode = {
   MissingSceneFrameCounter: "missing_scene_frame_counter",
   UnsupportedRemixMode: "unsupported_remix_mode",
   MissingFrameData: "missing_frame_data",
+  InvalidRomPatch: "invalid_rom_patch",
 
   // Unknown (not proven broken, but not verified end-to-end)
   NewerFormatVersion: "newer_format_version",
   UnrecognizedRom: "unrecognized_rom",
   UnverifiedRomBuild: "unverified_rom_build",
+  RequiresRomPatches: "requires_rom_patches",
   UnverifiedEmulatorClient: "unverified_emulator_client",
   NonMupenRspPlugin: "non_mupen_rsp_plugin",
   NonRawInputs: "non_raw_inputs",
@@ -134,6 +146,51 @@ export interface ReplayabilityReport {
   readonly status: ReplayabilityStatus;
   readonly complete: boolean;
   readonly reasons: readonly ReplayabilityReason[];
+  /** All `RomPatch` (`0x10`) events recorded in the replay, in stream order (empty if none). */
+  readonly requiredRomPatches: readonly RomPatch[];
+}
+
+function getRemixBuildSpec(
+  goodName: string,
+): { readonly toggleCount: number; readonly sramRevision: number } | null {
+  switch (goodName) {
+    case GoodName.SmashRemix2_0_1:
+      return {
+        toggleCount: REMIX_2_0_1_TOGGLE_COUNT,
+        sramRevision: REMIX_2_0_1_SRAM_REVISION,
+      };
+    case GoodName.SmashRemix2_0_0:
+      return {
+        toggleCount: REMIX_2_0_0_TOGGLE_COUNT,
+        sramRevision: REMIX_2_0_0_SRAM_REVISION,
+      };
+    case GoodName.SmashRemix1_5_2:
+      return {
+        toggleCount: REMIX_1_5_2_TOGGLE_COUNT,
+        sramRevision: REMIX_1_5_2_SRAM_REVISION,
+      };
+    default:
+      return null;
+  }
+}
+
+const MAX_U64 = 0xffff_ffff_ffff_ffffn;
+
+function isValidU8(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 0xff
+  );
+}
+
+function isValidU64(value: unknown): value is bigint {
+  return typeof value === "bigint" && value >= 0n && value <= MAX_U64;
+}
+
+function formatPatchHash(hash: bigint): string {
+  return `0x${hash.toString(16).padStart(16, "0")}`;
 }
 
 const VERIFIED_STANDARD_STAGES = new Set<number>([
@@ -293,6 +350,105 @@ export function assessEmulatorReplayability(
       ReplayabilityReasonTier.Unknown,
       ReplayabilityReasonCode.UnverifiedRomBuild,
       "19XXTE 1.6 replayability is unverified (and Stages.frozen_mode is not recorded in .rmgr).",
+    );
+  } else if (
+    header.goodName === GoodName.SmashRemix2_0_0 ||
+    header.goodName === GoodName.SmashRemix1_5_2
+  ) {
+    add(
+      ReplayabilityReasonTier.Unknown,
+      ReplayabilityReasonCode.UnverifiedRomBuild,
+      `${header.goodName} replayability has not been verified in the re-simulation harness.`,
+    );
+  }
+
+  // --- ROM patches (0x10) ---
+  const requiredRomPatches: readonly RomPatch[] = (replay.romPatches ?? []).map(
+    (patch) => ({ ...patch }),
+  );
+  const invalidRomPatchDetails: string[] = [];
+  const requiredPatchDetails: string[] = [];
+  for (const patch of requiredRomPatches) {
+    if (
+      !isValidU8(patch.kind) ||
+      !isValidU8(patch.fixNumber) ||
+      !isValidU64(patch.hash) ||
+      typeof patch.id !== "string" ||
+      typeof patch.param !== "string"
+    ) {
+      invalidRomPatchDetails.push(
+        `malformed RomPatch entry (kind=${String(patch.kind)}, fixNumber=${String(patch.fixNumber)}, hash=${String(patch.hash)})`,
+      );
+      continue;
+    }
+    if (patch.kind === RomPatchKind.GameFix) {
+      if (patch.fixNumber === GameFixNumber.CssControllerSearch) {
+        if (recognizedRom) {
+          const expectedHash =
+            header.goodName === GoodName.SuperSmashBros_J
+              ? GAME_FIX_0_HASH_VANILLA_JP
+              : GAME_FIX_0_HASH_DEFAULT;
+          if (patch.hash !== expectedHash) {
+            invalidRomPatchDetails.push(
+              `fix 0 hash ${formatPatchHash(patch.hash)} != expected ${formatPatchHash(expectedHash)}`,
+            );
+          }
+        } else {
+          requiredPatchDetails.push(
+            `fix 0 (hash ${formatPatchHash(patch.hash)}) on unrecognized build`,
+          );
+        }
+      } else if (
+        header.goodName === GoodName.SmashRemix2_0_1 &&
+        (patch.fixNumber === GameFixNumber.RemixCargoPickupDamage ||
+          patch.fixNumber === GameFixNumber.RemixJapaneseParity)
+      ) {
+        const expectedHash =
+          patch.fixNumber === GameFixNumber.RemixCargoPickupDamage
+            ? GAME_FIX_1_HASH_REMIX_2_0_1
+            : GAME_FIX_2_HASH_REMIX_2_0_1;
+        if (patch.hash === expectedHash) {
+          requiredPatchDetails.push(
+            `fix ${patch.fixNumber} (hash ${formatPatchHash(patch.hash)})`,
+          );
+        } else {
+          invalidRomPatchDetails.push(
+            `fix ${patch.fixNumber} hash ${formatPatchHash(patch.hash)} != expected ${formatPatchHash(expectedHash)}`,
+          );
+        }
+      } else {
+        requiredPatchDetails.push(
+          `fix ${patch.fixNumber} (hash ${formatPatchHash(patch.hash)})`,
+        );
+      }
+    } else if (patch.kind === RomPatchKind.GameOption) {
+      if (patch.param.length === 0) {
+        requiredPatchDetails.push(
+          `option ${JSON.stringify(patch.id)} (hash ${formatPatchHash(patch.hash)})`,
+        );
+      } else {
+        requiredPatchDetails.push(
+          `option ${JSON.stringify(patch.id)} param ${JSON.stringify(patch.param)} (hash ${formatPatchHash(patch.hash)})`,
+        );
+      }
+    } else {
+      requiredPatchDetails.push(
+        `unknown patch kind ${patch.kind} (hash ${formatPatchHash(patch.hash)})`,
+      );
+    }
+  }
+  if (invalidRomPatchDetails.length > 0) {
+    add(
+      ReplayabilityReasonTier.Unsupported,
+      ReplayabilityReasonCode.InvalidRomPatch,
+      `ROM patch hash does not match RMGR spec §4.7: ${invalidRomPatchDetails.join("; ")}.`,
+    );
+  }
+  if (requiredPatchDetails.length > 0) {
+    add(
+      ReplayabilityReasonTier.Unknown,
+      ReplayabilityReasonCode.RequiresRomPatches,
+      `Replay requires ROM patches that must be applied by the emulator: ${requiredPatchDetails.join("; ")}.`,
     );
   }
 
@@ -568,14 +724,18 @@ export function assessEmulatorReplayability(
       );
     }
 
-    // Verified gameType is per ROM: Timed Stock (3) on Smash Remix 2.0.1,
-    // Stock (2) on vanilla NTSC-J / NTSC-U.
-    if (header.goodName === GoodName.SmashRemix2_0_1) {
+    // Verified gameType is per ROM: Timed Stock (3) on Smash Remix 2.0.1
+    // (and expected on 2.0.0 / 1.5.2), Stock (2) on vanilla NTSC-J / NTSC-NA.
+    if (getRemixBuildSpec(header.goodName) !== null) {
       if (matchSettings.gameType !== GAME_TYPE_TIMED_STOCK) {
+        const msg =
+          header.goodName === GoodName.SmashRemix2_0_1
+            ? `Only Timed Stock (gameType 3) is verified on Smash Remix 2.0.1 (found gameType ${matchSettings.gameType}).`
+            : `${header.goodName} expects Timed Stock (gameType 3), found gameType ${matchSettings.gameType}.`;
         add(
           ReplayabilityReasonTier.Unknown,
           ReplayabilityReasonCode.UnverifiedGameType,
-          `Only Timed Stock (gameType 3) is verified on Smash Remix 2.0.1 (found gameType ${matchSettings.gameType}).`,
+          msg,
         );
       }
     } else if (
@@ -627,8 +787,9 @@ export function assessEmulatorReplayability(
       );
     }
 
-    // Smash Remix 2.0.1 specific checks
-    if (header.goodName === GoodName.SmashRemix2_0_1) {
+    // Smash Remix specific checks (2.0.1, 2.0.0, 1.5.2)
+    const remixSpec = getRemixBuildSpec(header.goodName);
+    if (remixSpec !== null) {
       if (matchSettings.sceneFrameCounter === undefined) {
         add(
           ReplayabilityReasonTier.Unsupported,
@@ -664,11 +825,11 @@ export function assessEmulatorReplayability(
               "RemixSettings is missing the toggles table (kind 0).",
             );
           }
-        } else if (rs.toggles.length !== REMIX_2_0_1_TOGGLE_COUNT) {
+        } else if (rs.toggles.length !== remixSpec.toggleCount) {
           add(
             ReplayabilityReasonTier.Unsupported,
             ReplayabilityReasonCode.MalformedRemixSettings,
-            `RemixSettings toggles table has ${rs.toggles.length} elements (expected ${REMIX_2_0_1_TOGGLE_COUNT}).`,
+            `RemixSettings toggles table has ${rs.toggles.length} elements (expected ${remixSpec.toggleCount}).`,
           );
         }
 
@@ -698,12 +859,12 @@ export function assessEmulatorReplayability(
           }
         } else if (
           rs.modeGlobals.length < MODE_GLOBALS_MIN_ELEMENTS ||
-          rs.modeGlobals[0] !== REMIX_2_0_1_SRAM_REVISION
+          rs.modeGlobals[0] !== remixSpec.sramRevision
         ) {
           add(
             ReplayabilityReasonTier.Unsupported,
             ReplayabilityReasonCode.MalformedRemixSettings,
-            "RemixSettings modeGlobals size or SRAM revision does not match Smash Remix 2.0.1.",
+            `RemixSettings modeGlobals size or SRAM revision does not match ${header.goodName}.`,
           );
         }
 
@@ -779,9 +940,16 @@ export function assessEmulatorReplayability(
         }
       }
 
+      const singleButtonToggleIdx =
+        header.goodName === GoodName.SmashRemix2_0_1
+          ? REMIX_2_0_1_TOGGLE_INDEX.singleButtonMode
+          : header.goodName === GoodName.SmashRemix2_0_0
+            ? 57 // SmashRemix2.0.0 omits BlastZone GFX (31) and Japanese Stun/Sleep (36) (spec §8.8).
+            : null;
       const singleButtonMode =
         (matchSettings.gameplaySettings?.singleButtonMode ?? 0) !== 0 ||
-        (rs?.toggles?.[REMIX_2_0_1_TOGGLE_INDEX.singleButtonMode] ?? 0) !== 0;
+        (singleButtonToggleIdx !== null &&
+          (rs?.toggles?.[singleButtonToggleIdx] ?? 0) !== 0);
       if (singleButtonMode) {
         add(
           ReplayabilityReasonTier.Unknown,
@@ -946,6 +1114,7 @@ export function assessEmulatorReplayability(
       status: ReplayabilityStatus.Unsupported,
       complete: true,
       reasons: [...unsupported, ...unknown],
+      requiredRomPatches,
     };
   }
   if (unknown.length > 0) {
@@ -953,11 +1122,13 @@ export function assessEmulatorReplayability(
       status: ReplayabilityStatus.Unknown,
       complete: true,
       reasons: unknown,
+      requiredRomPatches,
     };
   }
   return {
     status: ReplayabilityStatus.Replayable,
     complete: true,
     reasons: [],
+    requiredRomPatches,
   };
 }

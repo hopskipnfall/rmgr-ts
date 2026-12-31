@@ -15,6 +15,18 @@ export const REMIX_2_0_1_SRAM_REVISION = 0x00f7;
 /** Expected `kind 0` element count on `SmashRemix2.0.1` (`docs/RMGR_SPEC.md` §5.8/§8.8). */
 export const REMIX_2_0_1_TOGGLE_COUNT = 531;
 
+/** `SRAM.REVISION` (`kind 2` index 0) for `SmashRemix2.0.0` (`docs/RMGR_SPEC.md` §5.8/§8.8). */
+export const REMIX_2_0_0_SRAM_REVISION = 0x00f5;
+
+/** Expected `kind 0` element count on `SmashRemix2.0.0` (`docs/RMGR_SPEC.md` §5.8/§8.8). */
+export const REMIX_2_0_0_TOGGLE_COUNT = 525;
+
+/** `SRAM.REVISION` (`kind 2` index 0) for `SmashRemix1.5.2` (`docs/RMGR_SPEC.md` §5.8/§8.8). */
+export const REMIX_1_5_2_SRAM_REVISION = 0x00c2;
+
+/** Expected `kind 0` element count on `SmashRemix1.5.2` (`docs/RMGR_SPEC.md` §5.8/§8.8). */
+export const REMIX_1_5_2_TOGGLE_COUNT = 464;
+
 const CSS_DEBUG_MENU_ITEM_COUNT = 19;
 const CSS_DEBUG_MENU_MIN_ELEMENTS = CSS_DEBUG_MENU_ITEM_COUNT * 4;
 const MODE_GLOBALS_MIN_ELEMENTS = 22;
