@@ -3,9 +3,17 @@ import { HEADER_SIZE, V7_HEADER_SIZE } from "../src/constants.js";
 import {
   EventCode,
   GAME_FIX_0_HASH_DEFAULT,
+  GAME_FIX_0_HASH_VANILLA_JP,
   GAME_FIX_1_HASH_REMIX_2_0_1,
+  GAME_FIX_2_HASH_REMIX_2_0_1,
   GameFixNumber,
   MAGIC,
+  REMIX_1_5_2_SRAM_REVISION,
+  REMIX_1_5_2_TOGGLE_COUNT,
+  REMIX_2_0_0_SRAM_REVISION,
+  REMIX_2_0_0_TOGGLE_COUNT,
+  REMIX_2_0_1_SRAM_REVISION,
+  REMIX_2_0_1_TOGGLE_COUNT,
   ROM_PATCH_ID_WIDTH,
   ROM_PATCH_PARAM_WIDTH,
   ROM_PATCH_SIZE,
@@ -300,6 +308,55 @@ describe("RomPatch (0x10) wire layout, round-trip, and validation", () => {
       ),
     ).rejects.toThrow(/RomPatch\.param/);
 
+    // Multi-byte UTF-8 byte-length overflow (11 chars = 33 bytes > 32; 86 chars = 258 bytes > 256)
+    await expect(
+      serializeReplay(
+        makeCoreOnlyReplay({
+          romPatches: [
+            {
+              kind: RomPatchKind.GameOption,
+              fixNumber: 0,
+              hash: 1n,
+              id: "あ".repeat(11),
+              param: "",
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/RomPatch\.id/);
+
+    await expect(
+      serializeReplay(
+        makeCoreOnlyReplay({
+          romPatches: [
+            {
+              kind: RomPatchKind.GameOption,
+              fixNumber: 0,
+              hash: 1n,
+              id: "opt",
+              param: "あ".repeat(86),
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/RomPatch\.param/);
+
+    await expect(
+      serializeReplay(
+        makeCoreOnlyReplay({
+          romPatches: [
+            {
+              kind: RomPatchKind.GameFix,
+              fixNumber: 0,
+              hash: 1n,
+              id: undefined as unknown as string,
+              param: "",
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(TypeError);
+
     await expect(
       serializeReplay(
         makeCoreOnlyReplay({
@@ -363,5 +420,21 @@ describe("RomPatch (0x10) wire layout, round-trip, and validation", () => {
         }),
       ),
     ).rejects.toThrow(/RomPatch\.hash/);
+  });
+
+  it("matches literal spec §4.7 and §5.8 constants", () => {
+    expect(ROM_PATCH_SIZE).toBe(300);
+    expect(ROM_PATCH_ID_WIDTH).toBe(32);
+    expect(ROM_PATCH_PARAM_WIDTH).toBe(256);
+    expect(GAME_FIX_0_HASH_DEFAULT).toBe(0x9e715e6be0cba88cn);
+    expect(GAME_FIX_0_HASH_VANILLA_JP).toBe(0xfeac955eed3527f7n);
+    expect(GAME_FIX_1_HASH_REMIX_2_0_1).toBe(0xb88d4079c74378cbn);
+    expect(GAME_FIX_2_HASH_REMIX_2_0_1).toBe(0x5033ac26e99b921cn);
+    expect(REMIX_2_0_1_TOGGLE_COUNT).toBe(531);
+    expect(REMIX_2_0_1_SRAM_REVISION).toBe(0x00f7);
+    expect(REMIX_2_0_0_TOGGLE_COUNT).toBe(525);
+    expect(REMIX_2_0_0_SRAM_REVISION).toBe(0x00f5);
+    expect(REMIX_1_5_2_TOGGLE_COUNT).toBe(464);
+    expect(REMIX_1_5_2_SRAM_REVISION).toBe(0x00c2);
   });
 });

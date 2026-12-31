@@ -770,6 +770,55 @@ describe("Remix Gameplay/Stage Setting lookups", () => {
       "notARealField 0",
     );
   });
+
+  it("resolves SmashRemix2.0.0 and SmashRemix1.5.2 setting overrides when goodName is passed", () => {
+    expect(
+      getRemixSettingValueName(
+        "punishFailedZCancel",
+        9,
+        GoodName.SmashRemix2_0_1,
+      ),
+    ).toBe("Sleep");
+    expect(
+      getRemixSettingValueName(
+        "punishFailedZCancel",
+        9,
+        GoodName.SmashRemix2_0_0,
+      ),
+    ).toBe("Random");
+    expect(
+      getRemixSettingValueName(
+        "punishFailedZCancel",
+        10,
+        GoodName.SmashRemix2_0_0,
+      ),
+    ).toBe("punishFailedZCancel 10");
+    expect(
+      getRemixSettingValueName(
+        "punishFailedZCancel",
+        9,
+        GoodName.SmashRemix1_5_2,
+      ),
+    ).toBe("Random");
+    expect(
+      getRemixSettingValueName("hitlag", 3, GoodName.SmashRemix2_0_1),
+    ).toBe("Ultimate");
+    expect(
+      getRemixSettingValueName("hitlag", 3, GoodName.SmashRemix1_5_2),
+    ).toBe("None");
+    expect(
+      getRemixSettingValueName("hitlag", 4, GoodName.SmashRemix1_5_2),
+    ).toBe("hitlag 4");
+    expect(getRemixSettingValueName("di", 2, GoodName.SmashRemix1_5_2)).toBe(
+      "di 2",
+    );
+    expect(
+      getRemixSettingValueName("shieldStun", 2, GoodName.SmashRemix1_5_2),
+    ).toBe("shieldStun 2");
+    expect(
+      getRemixSettingValueName("chargeSmashes", 2, GoodName.SmashRemix1_5_2),
+    ).toBe("chargeSmashes 2");
+  });
 });
 
 describe("GoodName scoping", () => {

@@ -2584,16 +2584,53 @@ const REMIX_SETTING_VALUE_NAMES: Readonly<Record<string, readonly string[]>> = {
   ...REMIX_STAGE_SETTING_VALUE_NAMES,
 };
 
+const REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL: readonly string[] = [
+  "Off",
+  "7% Damage",
+  "Lava Floor",
+  "Shield-Break",
+  "Instant K.O.",
+  "Force Taunt",
+  "Bury",
+  "Laugh Track",
+  "Egg",
+  "Random",
+];
+
+const REMIX_1_5_2_SETTING_OVERRIDES: Readonly<
+  Record<string, readonly string[]>
+> = {
+  hitlag: ["Normal", "Japanese", "Melee", "None"],
+  di: ["Normal", "Japanese"],
+  shieldStun: ["Default", "Japanese"],
+  punishFailedZCancel: REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL,
+  chargeSmashes: ["Off", "On"],
+};
+
 /**
  * Human-readable name for one Remix Gameplay/Stage Setting's raw value,
- * e.g. `getRemixSettingValueName("hitlag", 2)` → `"Melee"`. Falls back to
- * a bare-number placeholder for an out-of-range value or an unrecognized
- * field name - never throws. See `docs/RMGR_SPEC.md` §5.1.1/§5.1.2.
+ * e.g. `getRemixSettingValueName("hitlag", 2)` → `"Melee"`. Pass `goodName`
+ * (e.g. `GoodName.SmashRemix2_0_0` or `GoodName.SmashRemix1_5_2`) to resolve
+ * older Smash Remix option tables (`docs/RMGR_SPEC.md` §5.1.1/§5.1.2); omits
+ * or defaults to `SmashRemix2.0.1`. Falls back to a bare-number placeholder
+ * for an out-of-range value or an unrecognized field name - never throws.
  */
 export function getRemixSettingValueName(
   field: RemixSettingField | string,
   value: number,
+  goodName?: string,
 ): string {
-  const names = REMIX_SETTING_VALUE_NAMES[field];
+  let names: readonly string[] | undefined;
+  if (
+    goodName === GoodName.SmashRemix2_0_0 &&
+    field === "punishFailedZCancel"
+  ) {
+    names = REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL;
+  } else if (goodName === GoodName.SmashRemix1_5_2) {
+    names =
+      REMIX_1_5_2_SETTING_OVERRIDES[field] ?? REMIX_SETTING_VALUE_NAMES[field];
+  } else {
+    names = REMIX_SETTING_VALUE_NAMES[field];
+  }
   return names?.[value] ?? `${field} ${value}`;
 }

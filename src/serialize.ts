@@ -369,6 +369,11 @@ function writeRomPatch(w: BinaryWriter, patch: RomPatch): void {
       `invalid RomPatch.hash (${patch.hash}): must be a bigint in 0n..${MAX_U64}n`,
     );
   }
+  if (typeof patch.id !== "string") {
+    throw new TypeError(
+      `invalid RomPatch.id (${String(patch.id)}): expected a string`,
+    );
+  }
   if (patch.id.includes("\0")) {
     throw new Error(
       `invalid RomPatch.id (${JSON.stringify(patch.id)}): must not contain NUL`,
@@ -378,6 +383,11 @@ function writeRomPatch(w: BinaryWriter, patch: RomPatch): void {
   if (idBytes > ROM_PATCH_ID_WIDTH) {
     throw new Error(
       `invalid RomPatch.id (${JSON.stringify(patch.id)}): ${idBytes} UTF-8 bytes exceeds ${ROM_PATCH_ID_WIDTH}-byte limit`,
+    );
+  }
+  if (typeof patch.param !== "string") {
+    throw new TypeError(
+      `invalid RomPatch.param (${String(patch.param)}): expected a string`,
     );
   }
   if (patch.param.includes("\0")) {

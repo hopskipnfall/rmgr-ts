@@ -1288,6 +1288,42 @@ describe("assessEmulatorReplayability", () => {
       expect(bad2.reasons.map((r) => r.code)).toEqual([
         ReplayabilityReasonCode.InvalidRomPatch,
       ]);
+
+      // Malformed hand-constructed RomPatch values return Unsupported (InvalidRomPatch) instead of throwing
+      const malformedPatches: readonly RomPatch[] = [
+        {
+          kind: RomPatchKind.GameFix,
+          fixNumber: 0,
+          hash: undefined as unknown as bigint,
+          id: "",
+          param: "",
+        },
+        {
+          kind: RomPatchKind.GameOption,
+          fixNumber: 0,
+          hash: -1n,
+          id: "j-gameplay",
+          param: undefined as unknown as string,
+        },
+        {
+          kind: Number.NaN,
+          fixNumber: 0,
+          hash: 0n,
+          id: "",
+          param: "",
+        },
+      ];
+      for (const badPatch of malformedPatches) {
+        const rep = assessEmulatorReplayability({
+          ...makeReplayableRemix(),
+          hasRomPatchData: true,
+          romPatches: [badPatch],
+        });
+        expect(rep.status).toBe(ReplayabilityStatus.Unsupported);
+        expect(rep.reasons.map((r) => r.code)).toEqual([
+          ReplayabilityReasonCode.InvalidRomPatch,
+        ]);
+      }
     });
 
     it("rates valid SmashRemix2.0.0 and SmashRemix1.5.2 as UNKNOWN (UnverifiedRomBuild)", () => {

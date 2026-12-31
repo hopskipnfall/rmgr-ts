@@ -174,10 +174,23 @@ function getRemixBuildSpec(
   }
 }
 
+const MAX_U64 = 0xffff_ffff_ffff_ffffn;
+
+function isValidU8(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 0xff
+  );
+}
+
+function isValidU64(value: unknown): value is bigint {
+  return typeof value === "bigint" && value >= 0n && value <= MAX_U64;
+}
+
 function formatPatchHash(hash: bigint): string {
-  return hash < 0n
-    ? hash.toString(16)
-    : `0x${hash.toString(16).padStart(16, "0")}`;
+  return `0x${hash.toString(16).padStart(16, "0")}`;
 }
 
 const VERIFIED_STANDARD_STAGES = new Set<number>([
@@ -350,12 +363,24 @@ export function assessEmulatorReplayability(
   }
 
   // --- ROM patches (0x10) ---
-  const requiredRomPatches: readonly RomPatch[] = [
-    ...(replay.romPatches ?? []),
-  ];
+  const requiredRomPatches: readonly RomPatch[] = (replay.romPatches ?? []).map(
+    (patch) => ({ ...patch }),
+  );
   const invalidRomPatchDetails: string[] = [];
   const requiredPatchDetails: string[] = [];
   for (const patch of requiredRomPatches) {
+    if (
+      !isValidU8(patch.kind) ||
+      !isValidU8(patch.fixNumber) ||
+      !isValidU64(patch.hash) ||
+      typeof patch.id !== "string" ||
+      typeof patch.param !== "string"
+    ) {
+      invalidRomPatchDetails.push(
+        `malformed RomPatch entry (kind=${String(patch.kind)}, fixNumber=${String(patch.fixNumber)}, hash=${String(patch.hash)})`,
+      );
+      continue;
+    }
     if (patch.kind === RomPatchKind.GameFix) {
       if (patch.fixNumber === GameFixNumber.CssControllerSearch) {
         if (recognizedRom) {
@@ -699,14 +724,14 @@ export function assessEmulatorReplayability(
       );
     }
 
-    // Verified gameType is per ROM: Timed Stock (3) on Smash Remix 2.0.1,
-    // Stock (2) on vanilla NTSC-J / NTSC-U.
-    if (header.goodName === GoodName.SmashRemix2_0_1) {
+    // Verified gameType is per ROM: Timed Stock (3) on Smash Remix builds,
+    // Stock (2) on vanilla NTSC-J / NTSC-NA.
+    if (getRemixBuildSpec(header.goodName) !== null) {
       if (matchSettings.gameType !== GAME_TYPE_TIMED_STOCK) {
         add(
           ReplayabilityReasonTier.Unknown,
           ReplayabilityReasonCode.UnverifiedGameType,
-          `Only Timed Stock (gameType 3) is verified on Smash Remix 2.0.1 (found gameType ${matchSettings.gameType}).`,
+          `Only Timed Stock (gameType 3) is verified on ${header.goodName} (found gameType ${matchSettings.gameType}).`,
         );
       }
     } else if (
@@ -911,11 +936,16 @@ export function assessEmulatorReplayability(
         }
       }
 
+      const singleButtonToggleIdx =
+        header.goodName === GoodName.SmashRemix2_0_1
+          ? REMIX_2_0_1_TOGGLE_INDEX.singleButtonMode
+          : header.goodName === GoodName.SmashRemix2_0_0
+            ? 57 // SmashRemix2.0.0 omits BlastZone GFX (31) and Japanese Stun/Sleep (36) (spec §8.8).
+            : null;
       const singleButtonMode =
         (matchSettings.gameplaySettings?.singleButtonMode ?? 0) !== 0 ||
-        (header.goodName === GoodName.SmashRemix2_0_1 &&
-          (rs?.toggles?.[REMIX_2_0_1_TOGGLE_INDEX.singleButtonMode] ?? 0) !==
-            0);
+        (singleButtonToggleIdx !== null &&
+          (rs?.toggles?.[singleButtonToggleIdx] ?? 0) !== 0);
       if (singleButtonMode) {
         add(
           ReplayabilityReasonTier.Unknown,

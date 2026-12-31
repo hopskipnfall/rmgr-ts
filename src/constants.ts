@@ -282,7 +282,7 @@ export type GameFixNumber = (typeof GameFixNumber)[keyof typeof GameFixNumber];
 
 /** Spec §4.7 64-bit FNV-1a hash of game fix `0` on all recognized builds except vanilla JP. */
 export const GAME_FIX_0_HASH_DEFAULT = 0x9e715e6be0cba88cn;
-/** Spec §4.7 64-bit FNV-1a hash of game fix `0` on vanilla JP (`Super Smash Bros. (J) [!]`). */
+/** Spec §4.7 64-bit FNV-1a hash of game fix `0` on vanilla JP (`Nintendo All-Star! Dairantou Smash Brothers (J) [!]`). */
 export const GAME_FIX_0_HASH_VANILLA_JP = 0xfeac955eed3527f7n;
 /** Spec §4.7 64-bit FNV-1a hash of game fix `1` on `SmashRemix2.0.1`. */
 export const GAME_FIX_1_HASH_REMIX_2_0_1 = 0xb88d4079c74378cbn;

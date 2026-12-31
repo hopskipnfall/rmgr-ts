@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`RomPatch` (`0x10`, `docs/RMGR_SPEC.md` §4.7) support**: parses and serializes the 300-byte core event for in-memory game fixes and game options in both core-only and `smash64` files, placed after `SaveData` (`0x0E`) and before `MatchSettings` (`0x08`). Adds `RomPatch`, `RomPatchKind`, `GameFixNumber`, `ROM_PATCH_SIZE`, `ROM_PATCH_ID_WIDTH`, `ROM_PATCH_PARAM_WIDTH`, the four spec §4.7 game-fix hash constants (`GAME_FIX_0_HASH_DEFAULT`, `GAME_FIX_0_HASH_VANILLA_JP`, `GAME_FIX_1_HASH_REMIX_2_0_1`, `GAME_FIX_2_HASH_REMIX_2_0_1`), and `Replay.romPatches` / `Replay.hasRomPatchData` (plus matching fields on `SerializableReplay`).
+- **Replayability support for `RomPatch`**: `ReplayabilityReport` now exposes `requiredRomPatches` (all `RomPatch` events in stream order), and `ReplayabilityReasonCode` adds `RequiresRomPatches` (`"unknown"`) and `InvalidRomPatch` (`"unsupported"`). Valid game fix `0` alone remains `"replayable"` while still appearing in `requiredRomPatches`; gameplay-affecting fixes (`1`/`2`), unknown fix numbers, `GameOption` entries, and reserved kinds rate `"unknown"`; contradicting spec §4.7 hashes rate `"unsupported"`.
+- **`SmashRemix2.0.0` and `SmashRemix1.5.2` builds**: added both builds to `GoodName` and `RECOGNIZED_ROMS`, added `REMIX_2_0_0_*` / `REMIX_1_5_2_*` toggle count and SRAM revision constants, added `SmashRemix1.5.2` shifted polygon character IDs (`0x48`–`0x59` mapped to `0x4D`–`0x5E`, `0x5A`–`0x60` unknown) in `getCharacterName` / `getGameDefinitions`, and added optional `goodName` scoping to `getRemixSettingValueName` for older Smash Remix option tables (§5.1.1).
+
+### Compatibility Notes
+
+- **Forward `romPatches` and `hasRomPatchData` when re-saving field-by-field:** both fields are optional on `SerializableReplay`, so existing code that rebuilds a replay field-by-field (rather than spreading `...parsed`) still compiles but will silently drop `RomPatch` events unless it forwards `romPatches: replay.romPatches` and `hasRomPatchData: replay.hasRomPatchData`.
+
 ## 2.2.0
 
 ### Added

@@ -26,7 +26,8 @@ repository refer to that specification.
 ## Supported builds and known limitations
 
 The recorder recognizes six ROM builds by MD5 and writes the `smash64` game
-family for them; any other ROM produces a core-only (inputs) file. They all
+family for them; this library also supports reading and writing core-only
+(inputs-only, empty `gameFamily`) files. They all
 share one `familyVersion` and event layout, and `header.goodName` tells them
 apart:
 
@@ -434,15 +435,15 @@ replace it.
 
 - `Replay` — a fully parsed file: `header`, `matchStart`, `sessionSettings`
   (`null` if absent), `cheatCodes`, `hasCheatCodeData`, `saveData`,
-  `hasSaveData`, `malformedSaveDataKinds`, `matchSettings` (`null` if
-  core-only), `remixSettings` (`null` if absent or non-Remix),
-  `hasRemixSettings`, `frames` (`frame >= 0`), `countdownFrames` (`frame < 0`),
-  `pauses`, `hasPauseData`, `hasItemHolderData`, `matchEnd`, `matchResult`
-  (`null` if core-only).
+  `hasSaveData`, `malformedSaveDataKinds`, `romPatches`, `hasRomPatchData`,
+  `matchSettings` (`null` if core-only), `remixSettings` (`null` if absent or
+  non-Remix), `hasRemixSettings`, `frames` (`frame >= 0`), `countdownFrames`
+  (`frame < 0`), `pauses`, `hasPauseData`, `hasItemHolderData`, `matchEnd`,
+  `matchResult` (`null` if core-only).
 - `SerializableReplay` — the subset `serializeReplay` needs; you never
   construct a `header` yourself.
 - Core: `MatchStart`, `SessionSettings` (`0x0A`), `CheatCode` (`0x0B`),
-  `SaveDataGroup` (`0x0E`), `InputFrame`, `MatchEnd`.
+  `SaveDataGroup` (`0x0E`), `RomPatch` (`0x10`), `InputFrame`, `MatchEnd`.
 - `smash64`-family extension (present only when recognized): `MatchSettings`
   (with `RemixGameplaySettings`, `RemixStageSettings`, `sceneFrameCounter`,
   `itemToggles`, and `backupErrorFlags`), `RemixSettingsData` / `RemixCssDebugMenu` /
