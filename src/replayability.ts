@@ -724,14 +724,18 @@ export function assessEmulatorReplayability(
       );
     }
 
-    // Verified gameType is per ROM: Timed Stock (3) on Smash Remix builds,
-    // Stock (2) on vanilla NTSC-J / NTSC-NA.
+    // Verified gameType is per ROM: Timed Stock (3) on Smash Remix 2.0.1
+    // (and expected on 2.0.0 / 1.5.2), Stock (2) on vanilla NTSC-J / NTSC-NA.
     if (getRemixBuildSpec(header.goodName) !== null) {
       if (matchSettings.gameType !== GAME_TYPE_TIMED_STOCK) {
+        const msg =
+          header.goodName === GoodName.SmashRemix2_0_1
+            ? `Only Timed Stock (gameType 3) is verified on Smash Remix 2.0.1 (found gameType ${matchSettings.gameType}).`
+            : `${header.goodName} expects Timed Stock (gameType 3), found gameType ${matchSettings.gameType}.`;
         add(
           ReplayabilityReasonTier.Unknown,
           ReplayabilityReasonCode.UnverifiedGameType,
-          `Only Timed Stock (gameType 3) is verified on ${header.goodName} (found gameType ${matchSettings.gameType}).`,
+          msg,
         );
       }
     } else if (

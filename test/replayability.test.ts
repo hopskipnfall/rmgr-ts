@@ -1371,6 +1371,44 @@ describe("assessEmulatorReplayability", () => {
       expect(bad200.reasons.map((r) => r.code)).toContain(
         ReplayabilityReasonCode.MalformedRemixSettings,
       );
+
+      // SmashRemix2.0.0 Single Button Mode toggle lives at index 57 (not 59)
+      const toggles200Sbm = [...rs200.toggles!];
+      toggles200Sbm[57] = 1;
+      const r200Sbm = assessEmulatorReplayability({
+        ...baseRemix,
+        header: { ...baseRemix.header, goodName: GoodName.SmashRemix2_0_0 },
+        remixSettings: { ...rs200, toggles: toggles200Sbm },
+      });
+      expect(r200Sbm.status).toBe(ReplayabilityStatus.Unknown);
+      expect(r200Sbm.reasons.map((r) => r.code)).toContain(
+        ReplayabilityReasonCode.UnverifiedRemixInputRewrite,
+      );
+
+      const toggles200Idx59 = [...rs200.toggles!];
+      toggles200Idx59[59] = 1; // Move Staling on 2.0.0, not Single Button Mode
+      const r200Idx59 = assessEmulatorReplayability({
+        ...baseRemix,
+        header: { ...baseRemix.header, goodName: GoodName.SmashRemix2_0_0 },
+        remixSettings: { ...rs200, toggles: toggles200Idx59 },
+      });
+      expect(r200Idx59.reasons.map((r) => r.code)).not.toContain(
+        ReplayabilityReasonCode.UnverifiedRemixInputRewrite,
+      );
+
+      // Non-3 gameType on 1.5.2 flags UnverifiedGameType without claiming the build is verified
+      const r152Gt2 = assessEmulatorReplayability({
+        ...baseRemix,
+        header: { ...baseRemix.header, goodName: GoodName.SmashRemix1_5_2 },
+        matchSettings: { ...baseRemix.matchSettings!, gameType: 2 },
+        remixSettings: rs152,
+      });
+      expect(r152Gt2.status).toBe(ReplayabilityStatus.Unknown);
+      const gtReason = r152Gt2.reasons.find(
+        (r) => r.code === ReplayabilityReasonCode.UnverifiedGameType,
+      );
+      expect(gtReason).toBeDefined();
+      expect(gtReason!.message).not.toContain("is verified");
     });
   });
 });

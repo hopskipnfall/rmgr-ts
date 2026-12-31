@@ -2597,6 +2597,13 @@ const REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL: readonly string[] = [
   "Random",
 ];
 
+const REMIX_2_0_0_SETTING_OVERRIDES: Readonly<
+  Record<string, readonly string[]>
+> = {
+  japaneseStunSleep: ["Off"],
+  punishFailedZCancel: REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL,
+};
+
 const REMIX_1_5_2_SETTING_OVERRIDES: Readonly<
   Record<string, readonly string[]>
 > = {
@@ -2605,6 +2612,16 @@ const REMIX_1_5_2_SETTING_OVERRIDES: Readonly<
   shieldStun: ["Default", "Japanese"],
   punishFailedZCancel: REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL,
   chargeSmashes: ["Off", "On"],
+  // Settings absent in 1.5.2 (always 0 in real files; spec §5.1.1)
+  japaneseStunSleep: ["Off"],
+  rage: ["Off"],
+  parrying: ["Off"],
+  gameSpeed: ["1/1"],
+  specialZoom: ["Off"],
+  singleButtonMode: ["Off"],
+  allItemsRDropAerial: ["Off"],
+  moveStaling: ["Default"],
+  stopwatchItem: ["Default"],
 };
 
 /**
@@ -2621,11 +2638,9 @@ export function getRemixSettingValueName(
   goodName?: string,
 ): string {
   let names: readonly string[] | undefined;
-  if (
-    goodName === GoodName.SmashRemix2_0_0 &&
-    field === "punishFailedZCancel"
-  ) {
-    names = REMIX_2_0_0_PUNISH_FAILED_Z_CANCEL;
+  if (goodName === GoodName.SmashRemix2_0_0) {
+    names =
+      REMIX_2_0_0_SETTING_OVERRIDES[field] ?? REMIX_SETTING_VALUE_NAMES[field];
   } else if (goodName === GoodName.SmashRemix1_5_2) {
     names =
       REMIX_1_5_2_SETTING_OVERRIDES[field] ?? REMIX_SETTING_VALUE_NAMES[field];

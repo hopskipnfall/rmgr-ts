@@ -818,6 +818,19 @@ describe("Remix Gameplay/Stage Setting lookups", () => {
     expect(
       getRemixSettingValueName("chargeSmashes", 2, GoodName.SmashRemix1_5_2),
     ).toBe("chargeSmashes 2");
+    expect(getRemixSettingValueName("rage", 0, GoodName.SmashRemix1_5_2)).toBe(
+      "Off",
+    );
+    expect(getRemixSettingValueName("rage", 1, GoodName.SmashRemix1_5_2)).toBe(
+      "rage 1",
+    );
+    expect(
+      getRemixSettingValueName(
+        "japaneseStunSleep",
+        1,
+        GoodName.SmashRemix2_0_0,
+      ),
+    ).toBe("japaneseStunSleep 1");
   });
 });
 
