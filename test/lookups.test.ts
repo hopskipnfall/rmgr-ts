@@ -1028,4 +1028,122 @@ describe("recognized ROM builds", () => {
       getGameDefinitions(GoodName.SuperSmashBros_U).stageNames.en[0x0e],
     ).toBe("Duel Zone");
   });
+
+  it("resolves complete Smash Remix stage tables across 1.5.2, 2.0.0, and 2.0.1", () => {
+    const defs201 = getGameDefinitions(GoodName.SmashRemix2_0_1);
+    const defs200 = getGameDefinitions(GoodName.SmashRemix2_0_0);
+    const defs152 = getGameDefinitions(GoodName.SmashRemix1_5_2);
+
+    expect(Object.keys(defs201.stageNames.en)).toHaveLength(0xd8);
+    expect(Object.keys(defs200.stageNames.en)).toHaveLength(0xd7);
+    expect(Object.keys(defs152.stageNames.en)).toHaveLength(0xc8);
+
+    const commonRemixStages: readonly [number, string][] = [
+      [0x11, "Break the Targets"],
+      [0x1d, "Board the Platforms"],
+      [0x29, "Deku Tree"],
+      [0x2a, "First Destination"],
+      [0x2d, "Pokemon Stadium"],
+      [0x31, "Battlefield"],
+      [0x33, "Dr. Mario"],
+      [0x37, "Fray's Stage"],
+      [0x39, "Fountain of Dreams"],
+      [0x3d, "Spiral Mountain"],
+      [0x42, "Mushroom Kingdom Ω"],
+      [0x4c, "Smashville"],
+      [0x50, "Battlefield DL"],
+      [0x5a, "Smashketball"],
+      [0x60, "Yoshi's Story"],
+      [0x63, "Gerudo Valley"],
+      [0x68, "Hyrule Castle Ω"],
+      [0x69, "Congo Jungle DL"],
+      [0x6a, "Congo Jungle Ω"],
+      [0x6b, "Peach's Castle DL"],
+      [0x6c, "Peach's Castle Ω"],
+      [0x6f, "Goomba Road"],
+      [0x72, "Saffron City DL"],
+      [0x75, "Sector Z Ω"],
+      [0x76, "Saffron City Ω"],
+      [0x77, "Yoshi's Island Ω"],
+      [0x78, "Dream Land Ω"],
+      [0x92, "Duel Zone DL"],
+      [0xa4, "Pokemon Stadium 2"],
+      [0xa9, "Winter Dream Land"],
+      [0xb1, "Reverse Castle"],
+      [0xb5, "Deku Tree DL"],
+      [0xb6, "Crateria DL"],
+      [0xc7, "Big Snowman"],
+    ];
+    for (const [id, expected] of commonRemixStages) {
+      expect(getStageName(id)).toBe(expected);
+      expect(defs201.getStageName(id, "en")).toBe(expected);
+      expect(defs200.getStageName(id, "en")).toBe(expected);
+      expect(defs152.getStageName(id, "en")).toBe(expected);
+    }
+
+    // 1.5.2 -> 2.0.x renames
+    const renamedStages: readonly [number, string, string][] = [
+      [0x5d, "Corneria City", "Raid Blue"],
+      [0x5f, "Osohe Castle", "Pigmask Fortress"],
+      [0x74, "Zebes DL", "Planet Zebes DL"],
+      [0x79, "Zebes Ω", "Planet Zebes Ω"],
+    ];
+    for (const [id, name152, name20x] of renamedStages) {
+      expect(defs152.stageNames.en[id]).toBe(name152);
+      expect(
+        getStageName(id, { goodName: GoodName.SmashRemix1_5_2, lang: "en" }),
+      ).toBe(name152);
+      expect(
+        getStageName(id, { goodName: GoodName.SmashRemix1_5_2, lang: "ja" }),
+      ).toBe(name152);
+      expect(defs200.getStageName(id, "en")).toBe(name20x);
+      expect(defs201.getStageName(id, "en")).toBe(name20x);
+      expect(defs201.getStageName(id, "ja")).toBe(name20x);
+    }
+
+    // Stages added in 2.0.0 (0xC8-0xD6): present in 2.0.0/2.0.1, unknown in 1.5.2
+    const stages200Plus: readonly [number, string][] = [
+      [0xc8, "Dream Land Beta DL"],
+      [0xc9, "LMAO Castle"],
+      [0xca, "Discovery Falls"],
+      [0xd1, "Soccer"],
+      [0xd2, "Time Twister"],
+      [0xd4, "N. Sanity Beach"],
+      [0xd5, "Snow Go"],
+      [0xd6, "Future Frenzy"],
+    ];
+    for (const [id, expected] of stages200Plus) {
+      expect(defs201.getStageName(id, "en")).toBe(expected);
+      expect(defs200.getStageName(id, "en")).toBe(expected);
+      expect(defs152.stageNames.en[id]).toBeUndefined();
+      expect(defs152.getStageName(id, "en")).toBe(`Stage 0x${id.toString(16)}`);
+      expect(defs152.getStageName(id, "ja")).toBe(
+        `ステージ 0x${id.toString(16)}`,
+      );
+    }
+    for (let id = 0xc8; id <= 0xd7; id++) {
+      expect(defs152.stageNames.en[id]).toBeUndefined();
+      expect(defs152.getStageName(id, "en")).toBe(`Stage 0x${id.toString(16)}`);
+    }
+
+    // Stage added in 2.0.1 (0xD7): present in 2.0.1, unknown in 2.0.0 and 1.5.2
+    expect(defs201.getStageName(0xd7, "en")).toBe("Autumn How to Play");
+    expect(defs201.getStageName(0xd7, "ja")).toBe("Autumn How to Play");
+    expect(defs200.stageNames.en[0xd7]).toBeUndefined();
+    expect(defs200.getStageName(0xd7, "en")).toBe("Stage 0xd7");
+    expect(defs200.getStageName(0xd7, "ja")).toBe("ステージ 0xd7");
+    expect(defs152.getStageName(0xd7, "en")).toBe("Stage 0xd7");
+    expect(defs152.getStageName(0xd7, "ja")).toBe("ステージ 0xd7");
+
+    // Unknown IDs above 0xD7 (including Random sentinel 0xDE)
+    expect(defs201.getStageName(0xd8, "en")).toBe("Stage 0xd8");
+    expect(defs201.getStageName(0xde, "en")).toBe("Stage 0xde");
+    expect(defs201.getStageName(0xde, "ja")).toBe("ステージ 0xde");
+
+    // Japanese lookup keeps translations and falls back to English for Remix-only stages
+    expect(defs201.getStageName(0x31, "ja")).toBe("戦場");
+    expect(defs201.getStageName(0x39, "ja")).toBe("夢の泉");
+    expect(defs201.getStageName(0xa9, "ja")).toBe("Winter Dream Land");
+    expect(defs201.getStageName(0x78, "ja")).toBe("Dream Land Ω");
+  });
 });
