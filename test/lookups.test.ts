@@ -838,9 +838,11 @@ describe("team lookups", () => {
 });
 
 describe("recognized ROM builds", () => {
-  it("lists the four builds the recorder recognizes, by canonical GoodName", () => {
+  it("lists the six builds the recorder recognizes, by canonical GoodName", () => {
     expect(RECOGNIZED_ROMS.map((rom) => rom.goodName)).toEqual([
       "SmashRemix2.0.1",
+      "SmashRemix2.0.0",
+      "SmashRemix1.5.2",
       "Super Smash Bros. (U) [!]",
       "Nintendo All-Star! Dairantou Smash Brothers (J) [!]",
       "19XX TE 1.6",
@@ -848,7 +850,7 @@ describe("recognized ROM builds", () => {
     for (const rom of RECOGNIZED_ROMS) {
       expect(rom.md5).toMatch(/^[0-9a-f]{32}$/);
     }
-    expect(new Set(RECOGNIZED_ROMS.map((rom) => rom.md5)).size).toBe(4);
+    expect(new Set(RECOGNIZED_ROMS.map((rom) => rom.md5)).size).toBe(6);
   });
 
   it("looks a build up by MD5 in any case", () => {
@@ -858,17 +860,89 @@ describe("recognized ROM builds", () => {
     expect(
       getRecognizedRomByMd5("2b2d6b295106c54216b7fc7a2f14346e")?.goodName,
     ).toBe(GoodName.SmashRemix2_0_1);
+    expect(
+      getRecognizedRomByMd5("43571020FA5DDB138BBD7F64A8C9C0D4")?.goodName,
+    ).toBe(GoodName.SmashRemix2_0_0);
+    expect(
+      getRecognizedRomByMd5("18ec45dd6c723aab1f2d6577c68164f2")?.goodName,
+    ).toBe(GoodName.SmashRemix1_5_2);
     expect(getRecognizedRomByMd5("00000000000000000000000000000000")).toBe(
       undefined,
     );
   });
 
   it("looks a build up by header goodName", () => {
+    expect(
+      getRecognizedRomByGoodName(GoodName.SmashRemix2_0_0)?.description,
+    ).toBe("Smash Remix 2.0.0");
+    expect(
+      getRecognizedRomByGoodName(GoodName.SmashRemix1_5_2)?.description,
+    ).toBe("Smash Remix 1.5.2");
     expect(getRecognizedRomByGoodName(GoodName.Te19XX_1_6)?.description).toBe(
       "19XXTE 1.6 (NA)",
     );
     // The prototype-only JP name is accepted by readers but not recognized.
     expect(getRecognizedRomByGoodName(GoodName.Te19XXJ_1_1)).toBe(undefined);
+  });
+
+  it("uses SmashRemix1.5.2 shifted polygon IDs (0x48-0x59) and leaves 0x5A-0x60 unknown", () => {
+    const defs152 = getGameDefinitions(GoodName.SmashRemix1_5_2);
+    const defs200 = getGameDefinitions(GoodName.SmashRemix2_0_0);
+
+    expect(defs152.getCharacterName(0x47, "en")).toBe("Dragon King");
+    expect(defs152.getCharacterName(0x47, "ja")).toBe("竜王");
+
+    const expected152: readonly [number, string, string][] = [
+      [0x48, "Polygon Wario", "ポリゴンワリオ"],
+      [0x49, "Polygon Lucas", "ポリゴンリュカ"],
+      [0x4a, "Polygon Bowser", "ポリゴンクッパ"],
+      [0x4b, "Polygon Wolf", "ポリゴンウルフ"],
+      [0x4c, "Polygon Dr. Mario", "ポリゴンドクターマリオ"],
+      [0x4d, "Polygon Sonic", "ポリゴンソニック"],
+      [0x4e, "Polygon Sheik", "ポリゴンシーク"],
+      [0x4f, "Polygon Marina", "ポリゴンマリナ"],
+      [0x50, "Polygon Falco", "ポリゴンファルコ"],
+      [0x51, "Polygon Ganondorf", "ポリゴンガノンドロフ"],
+      [0x52, "Polygon Dark Samus", "ポリゴンダークサムス"],
+      [0x53, "Polygon Marth", "ポリゴンマルス"],
+      [0x54, "Polygon Mewtwo", "ポリゴンミュウツー"],
+      [0x55, "Polygon Dedede", "ポリゴンデデデ"],
+      [0x56, "Polygon Young Link", "ポリゴンこどもリンク"],
+      [0x57, "Polygon Goemon", "ポリゴンゴエモン"],
+      [0x58, "Polygon Conker", "ポリゴンコンカー"],
+      [0x59, "Polygon Banjo", "ポリゴンバンジョー"],
+    ];
+    for (const [id, en, ja] of expected152) {
+      expect(defs152.characterNames.en[id]).toBe(en);
+      expect(defs152.characterNames.ja[id]).toBe(ja);
+      expect(
+        getCharacterName(id, {
+          goodName: GoodName.SmashRemix1_5_2,
+          lang: "en",
+        }),
+      ).toBe(en);
+      expect(
+        getCharacterName(id, {
+          goodName: GoodName.SmashRemix1_5_2,
+          lang: "ja",
+        }),
+      ).toBe(ja);
+    }
+
+    for (let id = 0x5a; id <= 0x60; id++) {
+      expect(defs152.characterNames.en[id]).toBeUndefined();
+      expect(defs152.characterNames.ja[id]).toBeUndefined();
+      expect(defs152.getCharacterName(id, "en")).toBe(
+        `Character 0x${id.toString(16)}`,
+      );
+      expect(defs152.getCharacterName(id, "ja")).toBe(
+        `キャラクター 0x${id.toString(16)}`,
+      );
+    }
+
+    expect(defs200.getCharacterName(0x48, "en")).toBe("Crash");
+    expect(defs200.getCharacterName(0x4d, "en")).toBe("Polygon Wario");
+    expect(defs200.getCharacterName(0x60, "en")).toBe("Polygon Crash");
   });
 
   it("labels stage 0x0E as Battlefield on 19XXTE and Duel Zone elsewhere", () => {

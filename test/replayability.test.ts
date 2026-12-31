@@ -3,9 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
   BACKUP_ERROR_HALF_STICK_RANGE,
   FORMAT_VERSION,
+  GAME_FIX_0_HASH_DEFAULT,
+  GAME_FIX_0_HASH_VANILLA_JP,
+  GAME_FIX_1_HASH_REMIX_2_0_1,
+  GAME_FIX_2_HASH_REMIX_2_0_1,
+  GameFixNumber,
   RemixModeGlobalIndex,
   RemixSettingsCaptureSource,
   RemixSettingsKind,
+  RomPatchKind,
   SMASH_64_FAMILY,
   SMASH_64_FAMILY_VERSION,
   SaveDataKind,
@@ -15,6 +21,10 @@ import { CharacterId, GoodName, StageId } from "../src/lookups.js";
 import { parseReplay } from "../src/parse.js";
 import { serializeReplay } from "../src/serialize.js";
 import {
+  REMIX_1_5_2_SRAM_REVISION,
+  REMIX_1_5_2_TOGGLE_COUNT,
+  REMIX_2_0_0_SRAM_REVISION,
+  REMIX_2_0_0_TOGGLE_COUNT,
   REMIX_2_0_1_SRAM_REVISION,
   REMIX_2_0_1_TOGGLE_COUNT,
   REMIX_2_0_1_TOGGLE_INDEX,
@@ -32,6 +42,7 @@ import type {
   PortIndex,
   RemixSettingsData,
   Replay,
+  RomPatch,
   SessionSettings,
 } from "../src/types.js";
 import { makeMatchSettings } from "./fixtures.js";
@@ -1096,6 +1107,234 @@ describe("assessEmulatorReplayability", () => {
       expect(report.reasons.map((r) => r.code)).toEqual([
         ReplayabilityReasonCode.NonMupenRspPlugin,
       ]);
+    });
+  });
+
+  describe("RomPatch (0x10) and SmashRemix 2.0.0 / 1.5.2 rules", () => {
+    const makeFix = (fixNumber: number, hash: bigint): RomPatch => ({
+      kind: RomPatchKind.GameFix,
+      fixNumber,
+      hash,
+      id: "",
+      param: "",
+    });
+
+    it("keeps valid fix 0 alone Replayable and lists all patches in requiredRomPatches", () => {
+      const fix0Jp = makeFix(
+        GameFixNumber.CssControllerSearch,
+        GAME_FIX_0_HASH_VANILLA_JP,
+      );
+      const jpReport = assessEmulatorReplayability({
+        ...makeReplayableVanilla(),
+        hasRomPatchData: true,
+        romPatches: [fix0Jp],
+      });
+      expect(jpReport.status).toBe(ReplayabilityStatus.Replayable);
+      expect(jpReport.reasons).toEqual([]);
+      expect(jpReport.requiredRomPatches).toEqual([fix0Jp]);
+
+      const fix0Default = makeFix(
+        GameFixNumber.CssControllerSearch,
+        GAME_FIX_0_HASH_DEFAULT,
+      );
+      const remixReport = assessEmulatorReplayability({
+        ...makeReplayableRemix(),
+        hasRomPatchData: true,
+        romPatches: [fix0Default],
+      });
+      expect(remixReport.status).toBe(ReplayabilityStatus.Replayable);
+      expect(remixReport.requiredRomPatches).toEqual([fix0Default]);
+
+      const unpatchedReport = assessEmulatorReplayability({
+        ...makeReplayableRemix(),
+        hasRomPatchData: true,
+        romPatches: [],
+      });
+      expect(unpatchedReport.status).toBe(ReplayabilityStatus.Replayable);
+      expect(unpatchedReport.requiredRomPatches).toEqual([]);
+    });
+
+    it("marks valid fix 1/2, unknown fix numbers, game options, and reserved kinds as UNKNOWN (RequiresRomPatches)", () => {
+      const fix0 = makeFix(
+        GameFixNumber.CssControllerSearch,
+        GAME_FIX_0_HASH_DEFAULT,
+      );
+      const fix1 = makeFix(
+        GameFixNumber.RemixCargoPickupDamage,
+        GAME_FIX_1_HASH_REMIX_2_0_1,
+      );
+      const fix2 = makeFix(
+        GameFixNumber.RemixJapaneseParity,
+        GAME_FIX_2_HASH_REMIX_2_0_1,
+      );
+
+      const remixFixes = assessEmulatorReplayability({
+        ...makeReplayableRemix(),
+        hasRomPatchData: true,
+        romPatches: [fix0, fix1, fix2],
+      });
+      expect(remixFixes.status).toBe(ReplayabilityStatus.Unknown);
+      expect(remixFixes.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.RequiresRomPatches,
+      ]);
+      expect(remixFixes.requiredRomPatches).toEqual([fix0, fix1, fix2]);
+
+      const futureFix = makeFix(3, 0x1111222233334444n);
+      const option: RomPatch = {
+        kind: RomPatchKind.GameOption,
+        fixNumber: 0,
+        hash: 0xabcdef0123456789n,
+        id: "j-gameplay",
+        param: "custom",
+      };
+      const reserved: RomPatch = {
+        kind: 99,
+        fixNumber: 0,
+        hash: 0x5555n,
+        id: "",
+        param: "",
+      };
+
+      for (const patch of [futureFix, option, reserved]) {
+        const rep = assessEmulatorReplayability({
+          ...makeReplayableRemix(),
+          hasRomPatchData: true,
+          romPatches: [patch],
+        });
+        expect(rep.status).toBe(ReplayabilityStatus.Unknown);
+        expect(rep.reasons.map((r) => r.code)).toEqual([
+          ReplayabilityReasonCode.RequiresRomPatches,
+        ]);
+        expect(rep.requiredRomPatches).toEqual([patch]);
+      }
+
+      // Fix 1 on non-Remix-2.0.1 is Unknown (RequiresRomPatches), not Unsupported
+      const vanillaWithFix1 = assessEmulatorReplayability({
+        ...makeReplayableVanilla(),
+        hasRomPatchData: true,
+        romPatches: [fix1],
+      });
+      expect(vanillaWithFix1.status).toBe(ReplayabilityStatus.Unknown);
+      expect(vanillaWithFix1.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.RequiresRomPatches,
+      ]);
+
+      // Fix 0 on unrecognized build is Unknown (UnrecognizedRom + RequiresRomPatches)
+      const unknownBuild = assessEmulatorReplayability({
+        ...makeReplayableVanilla(),
+        header: {
+          ...makeReplayableVanilla().header,
+          goodName: "CustomHack1.0",
+        },
+        hasRomPatchData: true,
+        romPatches: [fix0],
+      });
+      expect(unknownBuild.status).toBe(ReplayabilityStatus.Unknown);
+      expect(unknownBuild.reasons.map((r) => r.code)).toEqual(
+        expect.arrayContaining([
+          ReplayabilityReasonCode.UnrecognizedRom,
+          ReplayabilityReasonCode.RequiresRomPatches,
+        ]),
+      );
+      expect(unknownBuild.reasons.map((r) => r.code)).not.toContain(
+        ReplayabilityReasonCode.InvalidRomPatch,
+      );
+    });
+
+    it("marks contradicting fix 0/1/2 hashes as UNSUPPORTED (InvalidRomPatch)", () => {
+      const fix0Default = makeFix(
+        GameFixNumber.CssControllerSearch,
+        GAME_FIX_0_HASH_DEFAULT,
+      );
+      // Vanilla JP expects GAME_FIX_0_HASH_VANILLA_JP
+      const badJp = assessEmulatorReplayability({
+        ...makeReplayableVanilla(),
+        hasRomPatchData: true,
+        romPatches: [fix0Default],
+      });
+      expect(badJp.status).toBe(ReplayabilityStatus.Unsupported);
+      expect(badJp.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.InvalidRomPatch,
+      ]);
+      expect(badJp.requiredRomPatches).toEqual([fix0Default]);
+
+      const badFix1 = makeFix(
+        GameFixNumber.RemixCargoPickupDamage,
+        0xdeadbeefn,
+      );
+      const validFix1 = makeFix(
+        GameFixNumber.RemixCargoPickupDamage,
+        GAME_FIX_1_HASH_REMIX_2_0_1,
+      );
+      const both = assessEmulatorReplayability({
+        ...makeReplayableRemix(),
+        hasRomPatchData: true,
+        romPatches: [badFix1, validFix1],
+      });
+      expect(both.status).toBe(ReplayabilityStatus.Unsupported);
+      expect(both.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.InvalidRomPatch,
+        ReplayabilityReasonCode.RequiresRomPatches,
+      ]);
+      expect(both.requiredRomPatches).toEqual([badFix1, validFix1]);
+
+      const badFix2 = makeFix(GameFixNumber.RemixJapaneseParity, 0x1234n);
+      const bad2 = assessEmulatorReplayability({
+        ...makeReplayableRemix(),
+        hasRomPatchData: true,
+        romPatches: [badFix2],
+      });
+      expect(bad2.status).toBe(ReplayabilityStatus.Unsupported);
+      expect(bad2.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.InvalidRomPatch,
+      ]);
+    });
+
+    it("rates valid SmashRemix2.0.0 and SmashRemix1.5.2 as UNKNOWN (UnverifiedRomBuild)", () => {
+      const baseRemix = makeReplayableRemix();
+      const rs200 = makeRemixSettings({
+        toggles: new Array<number>(REMIX_2_0_0_TOGGLE_COUNT).fill(0),
+        modeGlobals: [
+          REMIX_2_0_0_SRAM_REVISION,
+          ...baseRemix.remixSettings!.modeGlobals!.slice(1),
+        ],
+      });
+      const r200 = assessEmulatorReplayability({
+        ...baseRemix,
+        header: { ...baseRemix.header, goodName: GoodName.SmashRemix2_0_0 },
+        remixSettings: rs200,
+      });
+      expect(r200.status).toBe(ReplayabilityStatus.Unknown);
+      expect(r200.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.UnverifiedRomBuild,
+      ]);
+
+      const rs152 = makeRemixSettings({
+        toggles: new Array<number>(REMIX_1_5_2_TOGGLE_COUNT).fill(0),
+        modeGlobals: [
+          REMIX_1_5_2_SRAM_REVISION,
+          ...baseRemix.remixSettings!.modeGlobals!.slice(1),
+        ],
+      });
+      const r152 = assessEmulatorReplayability({
+        ...baseRemix,
+        header: { ...baseRemix.header, goodName: GoodName.SmashRemix1_5_2 },
+        remixSettings: rs152,
+      });
+      expect(r152.status).toBe(ReplayabilityStatus.Unknown);
+      expect(r152.reasons.map((r) => r.code)).toEqual([
+        ReplayabilityReasonCode.UnverifiedRomBuild,
+      ]);
+
+      // Wrong SRAM revision / toggle count for 2.0.0 -> Unsupported
+      const bad200 = assessEmulatorReplayability({
+        ...baseRemix,
+        header: { ...baseRemix.header, goodName: GoodName.SmashRemix2_0_0 },
+      });
+      expect(bad200.status).toBe(ReplayabilityStatus.Unsupported);
+      expect(bad200.reasons.map((r) => r.code)).toContain(
+        ReplayabilityReasonCode.MalformedRemixSettings,
+      );
     });
   });
 });
